@@ -1,214 +1,669 @@
+
 --[[
-    HOANGANH MRCHEES | Quantum Chess v0.3
-    Roblox client-side chessboard and local move suggestion tool.
+    HOANGANH MRCHEES | v0.7
+    Local chessboard UI for a Roblox Studio project.
 
-    Features:
-      * 8x8 chessboard with tap-to-move controls.
-      * Legal move validation for normal moves, check, castling,
-        en passant and automatic queen promotion.
-      * Board orientation toggle, undo and reset.
-      * Small local alpha-beta search for a suggested move.
-
-    Notes:
-      * Moves must be entered manually by tapping the matching squares.
-      * Analysis is a lightweight local search, not a grandmaster-strength engine.
-      * This script does not interact with or control another game's chess pieces.
+    FEATURES
+    - Responsive mobile / landscape UI.
+    - Custom vector-style chess pieces (no Unicode chess glyphs).
+    - White always moves first.
+    - Automatic White -> Black -> White turn order.
+    - Strict turn validation before selecting AND committing a move.
+    - Legal chess moves, check, checkmate and stalemate.
+    - Castling, en passant and automatic queen promotion.
+    - AI move suggestion with red from/to square highlights.
+    - Board perspective switch, Undo, Reset.
+    - Drag, minimize, restore, resize and close.
+    - No manual turn-switch button.
 ]]
 
+--==============================================================
+-- SERVICES
+--==============================================================
+
 local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
 local player = Players.LocalPlayer
-if not player then return end
+if not player then
+    return
+end
+
 local playerGui = player:WaitForChild("PlayerGui")
 
-pcall(function()
-    local old = playerGui:FindFirstChild("HoanganhMrchees")
-    if old then old:Destroy() end
-end)
+local oldGui = playerGui:FindFirstChild("HoanganhMrchees")
+if oldGui then
+    oldGui:Destroy()
+end
 
-local function newInstance(className, properties, parent)
+local destroyed = false
+local cameraConnection = nil
+local scaleFactor = 1
+local isPortrait = false
+local previousPortrait = nil
+local squareTextSize = 44
+
+--==============================================================
+-- UI HELPERS
+--==============================================================
+
+local function make(className, properties, parent)
     local object = Instance.new(className)
+
     for key, value in pairs(properties) do
         object[key] = value
     end
+
     object.Parent = parent
     return object
 end
 
-local gui = newInstance("ScreenGui", {
+local function round(parent, radius)
+    return make("UICorner", {
+        CornerRadius = UDim.new(0, radius or 10)
+    }, parent)
+end
+
+local function stroke(parent, color, thickness, transparency)
+    return make("UIStroke", {
+        Color = color,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0
+    }, parent)
+end
+
+local gui = make("ScreenGui", {
     Name = "HoanganhMrchees",
     ResetOnSpawn = false,
     IgnoreGuiInset = true,
     DisplayOrder = 999,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 }, playerGui)
 
-local root = newInstance("Frame", {
+--==============================================================
+-- MAIN WINDOW
+--==============================================================
+
+local root = make("Frame", {
     Name = "Main",
-    Size = UDim2.fromOffset(350, 540),
-    Position = UDim2.new(0.5, -175, 0.5, -270),
-    BackgroundColor3 = Color3.fromRGB(22, 25, 32),
+    AnchorPoint = Vector2.new(0.5, 0.5),
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(760, 610),
+    BackgroundColor3 = Color3.fromRGB(17, 23, 36),
     BorderSizePixel = 0,
+    ClipsDescendants = false
 }, gui)
 
-Instance.new("UICorner", root).CornerRadius = UDim.new(0, 12)
+round(root, 16)
+stroke(root, Color3.fromRGB(73, 91, 117), 1.5, 0.12)
 
-newInstance("UIStroke", {
-    Color = Color3.fromRGB(75, 85, 102),
-    Thickness = 1,
-    Transparency = 0.2,
+local rootScale = make("UIScale", {
+    Scale = 1
 }, root)
 
-local title = newInstance("TextLabel", {
-    Name = "Title",
-    Size = UDim2.new(1, -55, 0, 28),
-    Position = UDim2.fromOffset(12, 4),
+local logo = make("TextLabel", {
+    Name = "Logo",
+    Size = UDim2.fromOffset(34, 34),
+    Position = UDim2.fromOffset(10, 7),
     BackgroundTransparency = 1,
-    Text = "HOANGANH MRCHEES",
+    Text = "♛",
+    TextColor3 = Color3.fromRGB(255, 194, 72),
+    TextSize = 28,
+    Font = Enum.Font.SourceSansBold
+}, root)
+
+local title = make("TextButton", {
+    Name = "TitleDragArea",
+    Size = UDim2.fromOffset(520, 34),
+    Position = UDim2.fromOffset(47, 7),
+    BackgroundTransparency = 1,
+    Text = "HOANGANH MRCHEES  |  v0.7",
     TextColor3 = Color3.fromRGB(245, 247, 252),
-    TextSize = 16,
+    TextSize = 20,
     Font = Enum.Font.GothamBold,
     TextXAlignment = Enum.TextXAlignment.Left,
+    AutoButtonColor = false,
+    Active = true
 }, root)
 
-local closeButton = newInstance("TextButton", {
-    Name = "Close",
-    Size = UDim2.fromOffset(29, 25),
-    Position = UDim2.new(1, -39, 0, 5),
-    BackgroundColor3 = Color3.fromRGB(145, 57, 66),
+local function headerButton(name, caption, color)
+    local button = make("TextButton", {
+        Name = name,
+        Size = UDim2.fromOffset(25, 25),
+        BackgroundColor3 = color or Color3.fromRGB(48, 60, 80),
+        BorderSizePixel = 0,
+        Text = caption,
+        TextColor3 = Color3.new(1, 1, 1),
+        TextSize = 15,
+        Font = Enum.Font.GothamBold
+    }, root)
+
+    round(button, 7)
+    return button
+end
+
+local smallerButton = headerButton("Smaller", "−")
+local largerButton = headerButton("Larger", "+")
+local minimizeButton = headerButton("Minimize", "_")
+local closeButton = headerButton(
+    "Close",
+    "×",
+    Color3.fromRGB(145, 57, 66)
+)
+
+local miniLauncher = make("TextButton", {
+    Name = "MiniLauncher",
+    Size = UDim2.fromOffset(54, 48),
+    AnchorPoint = Vector2.new(0, 0.5),
+    Position = UDim2.new(0, 12, 0.48, 0),
+    BackgroundColor3 = Color3.fromRGB(30, 112, 190),
     BorderSizePixel = 0,
-    Text = "X",
+    Text = "MR",
     TextColor3 = Color3.new(1, 1, 1),
-    TextSize = 14,
+    TextSize = 20,
     Font = Enum.Font.GothamBold,
-    AutoButtonColor = true,
-}, root)
+    Visible = false
+}, gui)
 
-Instance.new("UICorner", closeButton).CornerRadius = UDim.new(0, 6)
+round(miniLauncher, 11)
+stroke(miniLauncher, Color3.fromRGB(91, 164, 232), 1.5)
 
-closeButton.MouseButton1Click:Connect(function()
-    gui:Destroy()
-end)
+--==============================================================
+-- TABS
+--==============================================================
 
-local tabs = newInstance("Frame", {
+local tabs = make("Frame", {
     Name = "Tabs",
-    Size = UDim2.new(1, -24, 0, 29),
-    Position = UDim2.fromOffset(12, 36),
-    BackgroundTransparency = 1,
+    Size = UDim2.fromOffset(468, 38),
+    Position = UDim2.fromOffset(14, 51),
+    BackgroundColor3 = Color3.fromRGB(34, 42, 58),
+    BorderSizePixel = 0
 }, root)
 
-local playTab = newInstance("TextButton", {
+round(tabs, 10)
+
+local playTab = make("TextButton", {
     Name = "PlayMode",
-    Size = UDim2.new(0.5, -3, 1, 0),
-    Position = UDim2.fromOffset(0, 0),
-    BackgroundColor3 = Color3.fromRGB(57, 111, 161),
+    Size = UDim2.new(0.5, -3, 1, -4),
+    Position = UDim2.fromOffset(2, 2),
+    BackgroundColor3 = Color3.fromRGB(29, 132, 245),
     BorderSizePixel = 0,
-    Text = "PLAY MODE",
+    Text = "▶  PLAY MODE",
     TextColor3 = Color3.new(1, 1, 1),
-    TextSize = 12,
-    Font = Enum.Font.GothamBold,
-    AutoButtonColor = true,
+    TextSize = 15,
+    Font = Enum.Font.GothamBold
 }, tabs)
 
-Instance.new("UICorner", playTab).CornerRadius = UDim.new(0, 6)
+round(playTab, 8)
 
-local analysisTab = newInstance("TextButton", {
+local analysisTab = make("TextButton", {
     Name = "AnalysisMode",
-    Size = UDim2.new(0.5, -3, 1, 0),
-    Position = UDim2.new(0.5, 3, 0, 0),
-    BackgroundColor3 = Color3.fromRGB(43, 48, 59),
+    Size = UDim2.new(0.5, -3, 1, -4),
+    Position = UDim2.new(0.5, 1, 0, 2),
+    BackgroundColor3 = Color3.fromRGB(43, 51, 68),
     BorderSizePixel = 0,
-    Text = "AI ANALYSIS",
-    TextColor3 = Color3.new(1, 1, 1),
-    TextSize = 12,
-    Font = Enum.Font.GothamBold,
-    AutoButtonColor = true,
+    Text = "▥  AI ANALYSIS",
+    TextColor3 = Color3.fromRGB(205, 215, 231),
+    TextSize = 15,
+    Font = Enum.Font.GothamBold
 }, tabs)
 
-Instance.new("UICorner", analysisTab).CornerRadius = UDim.new(0, 6)
+round(analysisTab, 8)
 
-local boardFrame = newInstance("Frame", {
+--==============================================================
+-- CHESSBOARD
+--==============================================================
+
+local boardFrame = make("Frame", {
     Name = "Board",
-    Size = UDim2.fromOffset(304, 304),
-    Position = UDim2.fromOffset(23, 72),
+    Size = UDim2.fromOffset(448, 448),
+    Position = UDim2.fromOffset(36, 108),
     BackgroundColor3 = Color3.fromRGB(34, 38, 47),
     BorderSizePixel = 0,
-    ClipsDescendants = true,
+    ClipsDescendants = true
 }, root)
 
-Instance.new("UICorner", boardFrame).CornerRadius = UDim.new(0, 4)
+round(boardFrame, 5)
+stroke(boardFrame, Color3.fromRGB(212, 190, 163), 1, 0.25)
 
-local grid = newInstance("UIGridLayout", {
-    CellSize = UDim2.fromOffset(38, 38),
+local boardGrid = make("UIGridLayout", {
+    CellSize = UDim2.fromOffset(56, 56),
     CellPadding = UDim2.fromOffset(0, 0),
     FillDirection = Enum.FillDirection.Horizontal,
     FillDirectionMaxCells = 8,
     SortOrder = Enum.SortOrder.LayoutOrder,
-    StartCorner = Enum.StartCorner.TopLeft,
+    StartCorner = Enum.StartCorner.TopLeft
 }, boardFrame)
 
-local statusLabel = newInstance("TextLabel", {
-    Name = "Status",
-    Size = UDim2.new(1, -24, 0, 34),
-    Position = UDim2.fromOffset(12, 382),
-    BackgroundTransparency = 1,
-    Text = "Lượt Trắng. Chạm quân rồi chạm ô đích.",
-    TextColor3 = Color3.fromRGB(218, 225, 236),
-    TextSize = 11,
-    Font = Enum.Font.Gotham,
-    TextWrapped = true,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Center,
+local rankLabels = {}
+local fileLabels = {}
+
+for i = 1, 8 do
+    rankLabels[i] = make("TextLabel", {
+        Name = "Rank_" .. i,
+        Size = UDim2.fromOffset(25, 56),
+        Position = UDim2.fromOffset(5, 108 + (i - 1) * 56),
+        BackgroundTransparency = 1,
+        Text = tostring(9 - i),
+        TextColor3 = Color3.fromRGB(237, 239, 245),
+        TextSize = 15,
+        Font = Enum.Font.GothamMedium
+    }, root)
+
+    fileLabels[i] = make("TextLabel", {
+        Name = "File_" .. i,
+        Size = UDim2.fromOffset(56, 22),
+        Position = UDim2.fromOffset(36 + (i - 1) * 56, 560),
+        BackgroundTransparency = 1,
+        Text = string.char(96 + i):upper(),
+        TextColor3 = Color3.fromRGB(237, 239, 245),
+        TextSize = 14,
+        Font = Enum.Font.GothamMedium
+    }, root)
+end
+
+--==============================================================
+-- SIDE PANEL
+--==============================================================
+
+local sidePanel = make("Frame", {
+    Name = "SidePanel",
+    Size = UDim2.fromOffset(248, 480),
+    Position = UDim2.fromOffset(500, 104),
+    BackgroundColor3 = Color3.fromRGB(21, 28, 43),
+    BorderSizePixel = 0
 }, root)
 
-local controls = newInstance("Frame", {
+round(sidePanel, 15)
+stroke(sidePanel, Color3.fromRGB(66, 80, 105), 1, 0.25)
+
+local controls = make("Frame", {
     Name = "Controls",
-    Size = UDim2.new(1, -24, 0, 32),
-    Position = UDim2.fromOffset(12, 419),
-    BackgroundTransparency = 1,
-}, root)
+    Size = UDim2.fromOffset(228, 286),
+    Position = UDim2.fromOffset(10, 12),
+    BackgroundTransparency = 1
+}, sidePanel)
 
-local function makeControl(name, text, x, width)
-    local button = newInstance("TextButton", {
+local function makeControl(name, caption, x, y, width, height, primary)
+    local button = make("TextButton", {
         Name = name,
-        Size = UDim2.fromOffset(width, 30),
-        Position = UDim2.fromOffset(x, 1),
-        BackgroundColor3 = Color3.fromRGB(58, 69, 85),
+        Size = UDim2.fromOffset(width, height),
+        Position = UDim2.fromOffset(x, y),
+        BackgroundColor3 = primary
+            and Color3.fromRGB(27, 132, 246)
+            or Color3.fromRGB(42, 52, 71),
         BorderSizePixel = 0,
-        Text = text,
+        Text = caption,
         TextColor3 = Color3.new(1, 1, 1),
-        TextSize = 10,
+        TextSize = primary and 16 or 13,
         Font = Enum.Font.GothamBold,
-        AutoButtonColor = true,
+        AutoButtonColor = true
     }, controls)
 
-    Instance.new("UICorner", button).CornerRadius = UDim.new(0, 6)
+    round(button, 10)
+
+    if primary then
+        stroke(button, Color3.fromRGB(91, 176, 255), 1)
+    end
+
     return button
 end
 
-local flipButton = makeControl("Flip", "XOAY", 0, 61)
-local turnButton = makeControl("Turn", "ĐỔI LƯỢT", 65, 61)
-local undoButton = makeControl("Undo", "UNDO", 130, 61)
-local resetButton = makeControl("Reset", "RESET", 195, 61)
-local analyzeButton = makeControl("Analyze", "GỢI Ý", 260, 66)
+local analyzeButton = makeControl(
+    "Analyze",
+    "💡  GỢI Ý NƯỚC ĐI",
+    4, 0, 220, 58,
+    true
+)
 
-local analysisLabel = newInstance("TextLabel", {
-    Name = "AnalysisResult",
-    Size = UDim2.new(1, -24, 0, 75),
-    Position = UDim2.fromOffset(12, 458),
-    BackgroundColor3 = Color3.fromRGB(31, 36, 46),
+local flipButton = makeControl(
+    "Flip",
+    "⟳  ĐỔI PHE / GÓC NHÌN",
+    4, 68, 220, 47,
+    false
+)
+
+local undoButton = makeControl(
+    "Undo",
+    "↶  UNDO",
+    4, 130, 106, 42,
+    false
+)
+
+local resetButton = makeControl(
+    "Reset",
+    "⟳  RESET",
+    118, 130, 106, 42,
+    false
+)
+
+local statusLabel = make("TextLabel", {
+    Name = "Status",
+    Size = UDim2.fromOffset(228, 52),
+    Position = UDim2.fromOffset(10, 310),
+    BackgroundColor3 = Color3.fromRGB(34, 43, 60),
     BorderSizePixel = 0,
-    Text = "AI ANALYSIS\nNhấn GỢI Ý để tìm nước đi hợp lệ.",
+    Text = "Lượt đi: Trắng",
+    TextColor3 = Color3.fromRGB(232, 237, 246),
+    TextSize = 13,
+    Font = Enum.Font.GothamMedium,
+    TextWrapped = true,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    TextYAlignment = Enum.TextYAlignment.Center
+}, sidePanel)
+
+round(statusLabel, 10)
+
+local analysisLabel = make("TextLabel", {
+    Name = "AnalysisResult",
+    Size = UDim2.fromOffset(228, 96),
+    Position = UDim2.fromOffset(10, 371),
+    BackgroundColor3 = Color3.fromRGB(29, 36, 51),
+    BorderSizePixel = 0,
+    Text = "AI ANALYSIS\nNhấn GỢI Ý để tìm nước đi.",
     TextColor3 = Color3.fromRGB(205, 216, 232),
-    TextSize = 11,
+    TextSize = 12,
     Font = Enum.Font.Gotham,
     TextWrapped = true,
     TextXAlignment = Enum.TextXAlignment.Left,
-    TextYAlignment = Enum.TextYAlignment.Center,
-}, root)
+    TextYAlignment = Enum.TextYAlignment.Center
+}, sidePanel)
 
-Instance.new("UICorner", analysisLabel).CornerRadius = UDim.new(0, 7)
+round(analysisLabel, 10)
 
--- Uppercase = White; lowercase = Black.
+--==============================================================
+-- RESPONSIVE LAYOUT
+--==============================================================
+
+local function fitScale(viewport, portrait)
+    local width = portrait and 380 or 780
+    local height = portrait and 700 or 630
+
+    local fit = math.min(
+        0.94,
+        (viewport.X - 18) / width,
+        (viewport.Y - 28) / height
+    )
+
+    return math.clamp(fit, 0.36, 0.94)
+end
+
+local function layoutUI()
+    local camera = Workspace.CurrentCamera
+    local viewport = camera and camera.ViewportSize
+        or Vector2.new(844, 390)
+
+    local nextPortrait = viewport.X < viewport.Y
+
+    if previousPortrait ~= nil and previousPortrait ~= nextPortrait then
+        root.Position = UDim2.fromScale(0.5, 0.5)
+    end
+
+    isPortrait = nextPortrait
+    previousPortrait = nextPortrait
+
+    rootScale.Scale = math.clamp(
+        fitScale(viewport, isPortrait) * scaleFactor,
+        0.36,
+        1.08
+    )
+
+    if isPortrait then
+        root.Size = UDim2.fromOffset(360, 680)
+
+        logo.Position = UDim2.fromOffset(8, 6)
+        logo.Size = UDim2.fromOffset(30, 32)
+        logo.TextSize = 24
+
+        title.Position = UDim2.fromOffset(39, 7)
+        title.Size = UDim2.fromOffset(180, 30)
+        title.TextSize = 14
+
+        smallerButton.Position = UDim2.fromOffset(226, 9)
+        largerButton.Position = UDim2.fromOffset(252, 9)
+        minimizeButton.Position = UDim2.fromOffset(278, 9)
+        closeButton.Position = UDim2.fromOffset(310, 9)
+
+        tabs.Position = UDim2.fromOffset(12, 46)
+        tabs.Size = UDim2.fromOffset(336, 32)
+
+        playTab.TextSize = 12
+        analysisTab.TextSize = 12
+
+        boardFrame.Position = UDim2.fromOffset(28, 88)
+        boardFrame.Size = UDim2.fromOffset(304, 304)
+        boardGrid.CellSize = UDim2.fromOffset(38, 38)
+        squareTextSize = 31
+
+        for i = 1, 8 do
+            rankLabels[i].Position = UDim2.fromOffset(
+                3, 88 + (i - 1) * 38
+            )
+            rankLabels[i].Size = UDim2.fromOffset(22, 38)
+            rankLabels[i].TextSize = 12
+
+            fileLabels[i].Position = UDim2.fromOffset(
+                28 + (i - 1) * 38, 393
+            )
+            fileLabels[i].Size = UDim2.fromOffset(38, 18)
+            fileLabels[i].TextSize = 11
+        end
+
+        sidePanel.Position = UDim2.fromOffset(12, 416)
+        sidePanel.Size = UDim2.fromOffset(336, 252)
+
+        controls.Position = UDim2.fromOffset(6, 8)
+        controls.Size = UDim2.fromOffset(324, 116)
+
+        analyzeButton.Position = UDim2.fromOffset(4, 0)
+        analyzeButton.Size = UDim2.fromOffset(316, 40)
+        analyzeButton.TextSize = 14
+
+        flipButton.Position = UDim2.fromOffset(4, 48)
+        flipButton.Size = UDim2.fromOffset(316, 30)
+        flipButton.TextSize = 11
+
+        undoButton.Position = UDim2.fromOffset(4, 85)
+        undoButton.Size = UDim2.fromOffset(150, 30)
+        undoButton.TextSize = 11
+
+        resetButton.Position = UDim2.fromOffset(170, 85)
+        resetButton.Size = UDim2.fromOffset(150, 30)
+        resetButton.TextSize = 11
+
+        statusLabel.Position = UDim2.fromOffset(10, 132)
+        statusLabel.Size = UDim2.fromOffset(316, 34)
+        statusLabel.TextSize = 12
+
+        analysisLabel.Position = UDim2.fromOffset(10, 174)
+        analysisLabel.Size = UDim2.fromOffset(316, 68)
+        analysisLabel.TextSize = 11
+    else
+        root.Size = UDim2.fromOffset(760, 610)
+
+        logo.Position = UDim2.fromOffset(10, 7)
+        logo.Size = UDim2.fromOffset(34, 34)
+        logo.TextSize = 28
+
+        title.Position = UDim2.fromOffset(47, 7)
+        title.Size = UDim2.fromOffset(520, 34)
+        title.TextSize = 20
+
+        smallerButton.Position = UDim2.fromOffset(647, 10)
+        largerButton.Position = UDim2.fromOffset(676, 10)
+        minimizeButton.Position = UDim2.fromOffset(705, 10)
+        closeButton.Position = UDim2.fromOffset(734, 10)
+
+        tabs.Position = UDim2.fromOffset(14, 51)
+        tabs.Size = UDim2.fromOffset(468, 38)
+
+        playTab.TextSize = 15
+        analysisTab.TextSize = 15
+
+        boardFrame.Position = UDim2.fromOffset(36, 108)
+        boardFrame.Size = UDim2.fromOffset(448, 448)
+        boardGrid.CellSize = UDim2.fromOffset(56, 56)
+        squareTextSize = 46
+
+        for i = 1, 8 do
+            rankLabels[i].Position = UDim2.fromOffset(
+                5, 108 + (i - 1) * 56
+            )
+            rankLabels[i].Size = UDim2.fromOffset(25, 56)
+            rankLabels[i].TextSize = 15
+
+            fileLabels[i].Position = UDim2.fromOffset(
+                36 + (i - 1) * 56, 560
+            )
+            fileLabels[i].Size = UDim2.fromOffset(56, 22)
+            fileLabels[i].TextSize = 14
+        end
+
+        sidePanel.Position = UDim2.fromOffset(500, 104)
+        sidePanel.Size = UDim2.fromOffset(248, 480)
+
+        controls.Position = UDim2.fromOffset(10, 12)
+        controls.Size = UDim2.fromOffset(228, 286)
+
+        analyzeButton.Position = UDim2.fromOffset(4, 0)
+        analyzeButton.Size = UDim2.fromOffset(220, 58)
+        analyzeButton.TextSize = 16
+
+        flipButton.Position = UDim2.fromOffset(4, 68)
+        flipButton.Size = UDim2.fromOffset(220, 47)
+        flipButton.TextSize = 13
+
+        undoButton.Position = UDim2.fromOffset(4, 130)
+        undoButton.Size = UDim2.fromOffset(106, 42)
+        undoButton.TextSize = 13
+
+        resetButton.Position = UDim2.fromOffset(118, 130)
+        resetButton.Size = UDim2.fromOffset(106, 42)
+        resetButton.TextSize = 13
+
+        statusLabel.Position = UDim2.fromOffset(10, 310)
+        statusLabel.Size = UDim2.fromOffset(228, 52)
+        statusLabel.TextSize = 13
+
+        analysisLabel.Position = UDim2.fromOffset(10, 371)
+        analysisLabel.Size = UDim2.fromOffset(228, 96)
+        analysisLabel.TextSize = 12
+    end
+end
+
+local function setPanelScale(direction)
+    scaleFactor = math.clamp(
+        scaleFactor + direction * 0.08,
+        0.72,
+        1.25
+    )
+
+    layoutUI()
+end
+
+smallerButton.Activated:Connect(function()
+    setPanelScale(-1)
+end)
+
+largerButton.Activated:Connect(function()
+    setPanelScale(1)
+end)
+
+minimizeButton.Activated:Connect(function()
+    root.Visible = false
+    miniLauncher.Visible = true
+end)
+
+miniLauncher.Activated:Connect(function()
+    root.Visible = true
+    miniLauncher.Visible = false
+end)
+
+closeButton.Activated:Connect(function()
+    destroyed = true
+    if cameraConnection then
+        cameraConnection:Disconnect()
+        cameraConnection = nil
+    end
+    gui:Destroy()
+end)
+
+--==============================================================
+-- WINDOW DRAG
+--==============================================================
+
+local dragging = false
+local dragStart = nil
+local panelStart = nil
+
+title.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        panelStart = root.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if not dragging or not dragStart or not panelStart then
+        return
+    end
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        local delta = input.Position - dragStart
+
+        root.Position = UDim2.new(
+            panelStart.X.Scale,
+            panelStart.X.Offset + delta.X,
+            panelStart.Y.Scale,
+            panelStart.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = false
+        dragStart = nil
+        panelStart = nil
+    end
+end)
+
+local function watchCamera()
+    if cameraConnection then
+        cameraConnection:Disconnect()
+        cameraConnection = nil
+    end
+
+    local camera = Workspace.CurrentCamera
+
+    if camera then
+        cameraConnection = camera:GetPropertyChangedSignal(
+            "ViewportSize"
+        ):Connect(layoutUI)
+    end
+
+    layoutUI()
+end
+
+Workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(watchCamera)
+watchCamera()
+
+--==============================================================
+-- CHESS STATE
+--==============================================================
+
+local files = {
+    "a", "b", "c", "d", "e", "f", "g", "h"
+}
+
 local function initialBoard()
     return {
         {"r", "n", "b", "q", "k", "b", "n", "r"},
@@ -218,46 +673,70 @@ local function initialBoard()
         {"", "", "", "", "", "", "", ""},
         {"", "", "", "", "", "", "", ""},
         {"P", "P", "P", "P", "P", "P", "P", "P"},
-        {"R", "N", "B", "Q", "K", "B", "N", "R"},
+        {"R", "N", "B", "Q", "K", "B", "N", "R"}
     }
 end
 
 local function newState()
     return {
         board = initialBoard(),
+
+        -- true = White, false = Black.
+        -- White always starts.
         turn = true,
-        castling = {K = true, Q = true, k = true, q = true},
-        ep = nil,
+
+        castling = {
+            K = true,
+            Q = true,
+            k = true,
+            q = true
+        },
+
+        ep = nil
     }
 end
 
 local state = newState()
 local history = {}
+
 local selected = nil
 local selectedMoves = {}
 local flipped = false
 local currentTab = "PLAY"
 local squareButtons = {}
-local files = {"a", "b", "c", "d", "e", "f", "g", "h"}
+local suggestedMove = nil
+local analyzing = false
+local gameOver = false
+local positionVersion = 0
+
+--==============================================================
+-- STATE HELPERS
+--==============================================================
 
 local function cloneState(source)
     local boardCopy = {}
 
     for r = 1, 8 do
         boardCopy[r] = {}
+
         for c = 1, 8 do
             boardCopy[r][c] = source.board[r][c]
         end
     end
 
     local rights = {}
+
     for key, value in pairs(source.castling) do
         rights[key] = value
     end
 
     local epCopy = nil
+
     if source.ep then
-        epCopy = {r = source.ep.r, c = source.ep.c}
+        epCopy = {
+            r = source.ep.r,
+            c = source.ep.c
+        }
     end
 
     return {
@@ -277,7 +756,9 @@ local function isWhite(piece)
 end
 
 local function sameSide(a, b)
-    return a ~= "" and b ~= "" and isWhite(a) == isWhite(b)
+    return a ~= ""
+        and b ~= ""
+        and isWhite(a) == isWhite(b)
 end
 
 local function pieceName(piece)
@@ -297,6 +778,139 @@ local function squareName(r, c)
     return files[c] .. tostring(9 - r)
 end
 
+local function invalidateSuggestion()
+    positionVersion += 1
+    suggestedMove = nil
+end
+
+--==============================================================
+-- CUSTOM VECTOR CHESS PIECES
+--==============================================================
+
+local function piecePart(
+    parent,
+    name,
+    x,
+    y,
+    width,
+    height,
+    fillColor,
+    outlineColor,
+    radius,
+    rotation
+)
+    local part = make("Frame", {
+        Name = name,
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(x, y),
+        Size = UDim2.fromScale(width, height),
+        BackgroundColor3 = fillColor,
+        BorderSizePixel = 0,
+        Rotation = rotation or 0,
+        ZIndex = parent.ZIndex + 1,
+        Active = false,
+        Selectable = false
+    }, parent)
+
+    round(part, math.floor((radius or 0.18) * 30))
+
+    stroke(part, outlineColor, 1.1, 0)
+
+    return part
+end
+
+local function drawChessPiece(parent, piece)
+    local white = isWhite(piece)
+
+    local fill = white
+        and Color3.fromRGB(248, 244, 232)
+        or Color3.fromRGB(35, 42, 51)
+
+    local outline = white
+        and Color3.fromRGB(35, 42, 51)
+        or Color3.fromRGB(225, 216, 198)
+
+    local accent = white
+        and Color3.fromRGB(218, 207, 187)
+        or Color3.fromRGB(76, 89, 104)
+
+    local function part(name, x, y, w, h, radius, rotation, color)
+        return piecePart(
+            parent,
+            name,
+            x, y, w, h,
+            color or fill,
+            outline,
+            radius,
+            rotation
+        )
+    end
+
+    -- Common base.
+    part("BaseBottom", 0.5, 0.89, 0.72, 0.09, 0.25)
+    part("BaseMiddle", 0.5, 0.79, 0.54, 0.10, 0.25)
+
+    local kind = string.upper(piece)
+
+    if kind == "P" then
+        part("PawnBody", 0.5, 0.64, 0.38, 0.27, 0.40)
+        part("PawnNeck", 0.5, 0.46, 0.19, 0.16, 0.25)
+        part("PawnHead", 0.5, 0.27, 0.25, 0.25, 1)
+
+    elseif kind == "R" then
+        part("RookBody", 0.5, 0.59, 0.46, 0.34, 0.10)
+        part("RookTopBand", 0.5, 0.36, 0.58, 0.10, 0.08)
+
+        for i, x in ipairs({0.30, 0.50, 0.70}) do
+            part(
+                "RookBattlement" .. i,
+                x, 0.21,
+                0.15, 0.19,
+                0.04
+            )
+        end
+
+    elseif kind == "N" then
+        part("KnightNeck", 0.43, 0.60, 0.29, 0.42, 0.18, -18)
+        part("KnightHead", 0.54, 0.34, 0.34, 0.25, 0.28, -8)
+        part("KnightMuzzle", 0.68, 0.38, 0.24, 0.12, 0.18, 10)
+        part("KnightEar", 0.45, 0.17, 0.09, 0.20, 0.12, -18)
+        part("KnightEye", 0.60, 0.31, 0.045, 0.045, 1, 0, outline)
+
+    elseif kind == "B" then
+        part("BishopBody", 0.5, 0.62, 0.38, 0.30, 0.35)
+        part("BishopNeck", 0.5, 0.42, 0.23, 0.20, 0.25)
+        part("BishopHead", 0.5, 0.23, 0.23, 0.23, 1)
+        part("BishopSlash", 0.52, 0.23, 0.045, 0.18, 0.2, 35, accent)
+
+    elseif kind == "Q" then
+        part("QueenBody", 0.5, 0.63, 0.43, 0.29, 0.32)
+        part("QueenBand", 0.5, 0.39, 0.60, 0.11, 0.12)
+
+        for i, x in ipairs({0.25, 0.375, 0.5, 0.625, 0.75}) do
+            local y = (i == 3) and 0.17 or 0.23
+
+            part(
+                "QueenCrown" .. i,
+                x, y,
+                0.13, 0.14,
+                1
+            )
+        end
+
+    elseif kind == "K" then
+        part("KingBody", 0.5, 0.63, 0.43, 0.29, 0.32)
+        part("KingNeck", 0.5, 0.40, 0.22, 0.18, 0.22)
+        part("KingHead", 0.5, 0.25, 0.18, 0.18, 1)
+        part("KingCrossVertical", 0.5, 0.12, 0.075, 0.24, 0.08)
+        part("KingCrossHorizontal", 0.5, 0.11, 0.29, 0.075, 0.08)
+    end
+end
+
+--==============================================================
+-- CHESS RULES
+--==============================================================
+
 local function findKing(board, white)
     local king = white and "K" or "k"
 
@@ -314,22 +928,26 @@ end
 local function squareAttacked(board, targetR, targetC, byWhite)
     -- Pawn attacks.
     local pawn = byWhite and "P" or "p"
-    local pawnSourceR = byWhite and (targetR + 1) or (targetR - 1)
+    local pawnSourceR = byWhite and targetR + 1 or targetR - 1
 
     for _, dc in ipairs({-1, 1}) do
         local sourceC = targetC + dc
 
         if inside(pawnSourceR, sourceC)
             and board[pawnSourceR][sourceC] == pawn then
+
             return true
         end
     end
 
     -- Knight attacks.
     local knight = byWhite and "N" or "n"
+
     local knightOffsets = {
-        {-2,-1}, {-2,1}, {-1,-2}, {-1,2},
-        {1,-2}, {1,2}, {2,-1}, {2,1}
+        {-2, -1}, {-2, 1},
+        {-1, -2}, {-1, 2},
+        {1, -2}, {1, 2},
+        {2, -1}, {2, 1}
     }
 
     for _, offset in ipairs(knightOffsets) do
@@ -341,7 +959,7 @@ local function squareAttacked(board, targetR, targetC, byWhite)
         end
     end
 
-    -- Adjacent king attacks.
+    -- King attacks.
     local enemyKing = byWhite and "K" or "k"
 
     for dr = -1, 1 do
@@ -357,10 +975,16 @@ local function squareAttacked(board, targetR, targetC, byWhite)
         end
     end
 
-    -- Sliding bishop/rook/queen attacks.
+    -- Bishop, rook and queen attacks.
     local rays = {
-        {-1,-1,"B"}, {-1,1,"B"}, {1,-1,"B"}, {1,1,"B"},
-        {-1,0,"R"}, {1,0,"R"}, {0,-1,"R"}, {0,1,"R"},
+        {-1, -1, "B"},
+        {-1, 1, "B"},
+        {1, -1, "B"},
+        {1, 1, "B"},
+        {-1, 0, "R"},
+        {1, 0, "R"},
+        {0, -1, "R"},
+        {0, 1, "R"}
     }
 
     for _, ray in ipairs(rays) do
@@ -382,8 +1006,8 @@ local function squareAttacked(board, targetR, targetC, byWhite)
                 break
             end
 
-            r = r + ray[1]
-            c = c + ray[2]
+            r += ray[1]
+            c += ray[2]
         end
     end
 
@@ -400,10 +1024,16 @@ local function inCheck(board, white)
     return squareAttacked(board, r, c, not white)
 end
 
+--==============================================================
+-- APPLY MOVE
+--==============================================================
+
 local function applyMove(source, move)
     local result = cloneState(source)
     local board = result.board
+
     local piece = board[move.fr][move.fc]
+    local originalPiece = piece
     local captured = board[move.tr][move.tc]
 
     board[move.fr][move.fc] = ""
@@ -412,78 +1042,78 @@ local function applyMove(source, move)
         board[move.fr][move.tc] = ""
     end
 
-    if move.castle then
-        if move.castle == "K" then
-            board[move.fr][6] = board[move.fr][8]
-            board[move.fr][8] = ""
-        else
-            board[move.fr][4] = board[move.fr][1]
-            board[move.fr][1] = ""
+    if move.castle == "K" then
+        board[move.fr][6] = board[move.fr][8]
+        board[move.fr][8] = ""
+    elseif move.castle == "Q" then
+        board[move.fr][4] = board[move.fr][1]
+        board[move.fr][1] = ""
+    end
+
+    -- Update king castling rights.
+    if originalPiece == "K" then
+        result.castling.K = false
+        result.castling.Q = false
+    elseif originalPiece == "k" then
+        result.castling.k = false
+        result.castling.q = false
+    end
+
+    -- Update rook castling rights.
+    if originalPiece == "R" then
+        if move.fr == 8 and move.fc == 1 then
+            result.castling.Q = false
+        elseif move.fr == 8 and move.fc == 8 then
+            result.castling.K = false
+        end
+    elseif originalPiece == "r" then
+        if move.fr == 1 and move.fc == 1 then
+            result.castling.q = false
+        elseif move.fr == 1 and move.fc == 8 then
+            result.castling.k = false
         end
     end
 
+    -- Capturing a rook also removes its castling right.
+    if captured == "R" and move.tr == 8 and move.tc == 1 then
+        result.castling.Q = false
+    elseif captured == "R" and move.tr == 8 and move.tc == 8 then
+        result.castling.K = false
+    elseif captured == "r" and move.tr == 1 and move.tc == 1 then
+        result.castling.q = false
+    elseif captured == "r" and move.tr == 1 and move.tc == 8 then
+        result.castling.k = false
+    end
+
+    -- Automatic queen promotion.
     if move.promotion then
         piece = isWhite(piece) and "Q" or "q"
     end
 
     board[move.tr][move.tc] = piece
 
-    -- Update castling rights when a king or rook moves.
-    if piece == "K" then
-        result.castling.K = false
-        result.castling.Q = false
-    end
-
-    if piece == "k" then
-        result.castling.k = false
-        result.castling.q = false
-    end
-
-    if move.fr == 8 and move.fc == 1 then
-        result.castling.Q = false
-    end
-
-    if move.fr == 8 and move.fc == 8 then
-        result.castling.K = false
-    end
-
-    if move.fr == 1 and move.fc == 1 then
-        result.castling.q = false
-    end
-
-    if move.fr == 1 and move.fc == 8 then
-        result.castling.k = false
-    end
-
-    -- Remove rights if a rook is captured on its original square.
-    if captured == "R" and move.tr == 8 and move.tc == 1 then
-        result.castling.Q = false
-    end
-
-    if captured == "R" and move.tr == 8 and move.tc == 8 then
-        result.castling.K = false
-    end
-
-    if captured == "r" and move.tr == 1 and move.tc == 1 then
-        result.castling.q = false
-    end
-
-    if captured == "r" and move.tr == 1 and move.tc == 8 then
-        result.castling.k = false
-    end
-
+    -- En passant target is valid for one move only.
     result.ep = nil
 
-    if string.upper(piece) == "P" and math.abs(move.tr - move.fr) == 2 then
+    if string.upper(originalPiece) == "P"
+        and math.abs(move.tr - move.fr) == 2 then
+
         result.ep = {
             r = (move.tr + move.fr) / 2,
             c = move.fc
         }
     end
 
+    -- The only normal way the turn changes:
+    -- a move has been applied to a copied or live state.
     result.turn = not source.turn
+
     return result
 end
+
+--==============================================================
+-- MOVE GENERATION
+--==============================================================
 
 local function addMove(list, board, fr, fc, tr, tc, extra)
     if not inside(tr, tc) then
@@ -493,9 +1123,12 @@ local function addMove(list, board, fr, fc, tr, tc, extra)
     local target = board[tr][tc]
     local moving = board[fr][fc]
 
-    if target ~= ""
-        and (sameSide(moving, target) or string.upper(target) == "K") then
-        return
+    if target ~= "" then
+        if sameSide(moving, target)
+            or string.upper(target) == "K" then
+
+            return
+        end
     end
 
     local move = {
@@ -519,22 +1152,26 @@ local function pseudoMoves(source, white)
     local moves = {}
 
     local knightOffsets = {
-        {-2,-1}, {-2,1}, {-1,-2}, {-1,2},
-        {1,-2}, {1,2}, {2,-1}, {2,1}
+        {-2, -1}, {-2, 1},
+        {-1, -2}, {-1, 2},
+        {1, -2}, {1, 2},
+        {2, -1}, {2, 1}
     }
 
     local kingOffsets = {
-        {-1,-1}, {-1,0}, {-1,1},
-        {0,-1}, {0,1},
-        {1,-1}, {1,0}, {1,1}
+        {-1, -1}, {-1, 0}, {-1, 1},
+        {0, -1}, {0, 1},
+        {1, -1}, {1, 0}, {1, 1}
     }
 
     local bishopDirs = {
-        {-1,-1}, {-1,1}, {1,-1}, {1,1}
+        {-1, -1}, {-1, 1},
+        {1, -1}, {1, 1}
     }
 
     local rookDirs = {
-        {-1,0}, {1,0}, {0,-1}, {0,1}
+        {-1, 0}, {1, 0},
+        {0, -1}, {0, 1}
     }
 
     for r = 1, 8 do
@@ -552,19 +1189,21 @@ local function pseudoMoves(source, white)
 
                     if inside(oneR, c) and board[oneR][c] == "" then
                         addMove(
-                            moves,
-                            board,
-                            r,
-                            c,
-                            oneR,
-                            c,
+                            moves, board,
+                            r, c, oneR, c,
                             {promotion = oneR == promoteRow}
                         )
 
                         local twoR = r + 2 * dir
 
-                        if r == startRow and board[twoR][c] == "" then
-                            addMove(moves, board, r, c, twoR, c)
+                        if r == startRow
+                            and inside(twoR, c)
+                            and board[twoR][c] == "" then
+
+                            addMove(
+                                moves, board,
+                                r, c, twoR, c
+                            )
                         end
                     end
 
@@ -580,12 +1219,8 @@ local function pseudoMoves(source, white)
                                 and string.upper(target) ~= "K" then
 
                                 addMove(
-                                    moves,
-                                    board,
-                                    r,
-                                    c,
-                                    tr,
-                                    tc,
+                                    moves, board,
+                                    r, c, tr, tc,
                                     {promotion = tr == promoteRow}
                                 )
 
@@ -593,15 +1228,16 @@ local function pseudoMoves(source, white)
                                 and source.ep.r == tr
                                 and source.ep.c == tc then
 
-                                addMove(
-                                    moves,
-                                    board,
-                                    r,
-                                    c,
-                                    tr,
-                                    tc,
-                                    {enPassant = true}
-                                )
+                                local capturedPawn = board[r][tc]
+                                local expectedPawn = white and "p" or "P"
+
+                                if capturedPawn == expectedPawn then
+                                    addMove(
+                                        moves, board,
+                                        r, c, tr, tc,
+                                        {enPassant = true}
+                                    )
+                                end
                             end
                         end
                     end
@@ -609,10 +1245,8 @@ local function pseudoMoves(source, white)
                 elseif kind == "N" then
                     for _, offset in ipairs(knightOffsets) do
                         addMove(
-                            moves,
-                            board,
-                            r,
-                            c,
+                            moves, board,
+                            r, c,
                             r + offset[1],
                             c + offset[2]
                         )
@@ -622,20 +1256,20 @@ local function pseudoMoves(source, white)
                     local dirs = {}
 
                     if kind == "B" or kind == "Q" then
-                        for _, d in ipairs(bishopDirs) do
-                            table.insert(dirs, d)
+                        for _, direction in ipairs(bishopDirs) do
+                            table.insert(dirs, direction)
                         end
                     end
 
                     if kind == "R" or kind == "Q" then
-                        for _, d in ipairs(rookDirs) do
-                            table.insert(dirs, d)
+                        for _, direction in ipairs(rookDirs) do
+                            table.insert(dirs, direction)
                         end
                     end
 
-                    for _, d in ipairs(dirs) do
-                        local tr = r + d[1]
-                        local tc = c + d[2]
+                    for _, direction in ipairs(dirs) do
+                        local tr = r + direction[1]
+                        local tc = c + direction[2]
 
                         while inside(tr, tc) do
                             local target = board[tr][tc]
@@ -645,24 +1279,23 @@ local function pseudoMoves(source, white)
                             else
                                 if not sameSide(piece, target)
                                     and string.upper(target) ~= "K" then
+
                                     addMove(moves, board, r, c, tr, tc)
                                 end
 
                                 break
                             end
 
-                            tr = tr + d[1]
-                            tc = tc + d[2]
+                            tr += direction[1]
+                            tc += direction[2]
                         end
                     end
 
                 elseif kind == "K" then
                     for _, offset in ipairs(kingOffsets) do
                         addMove(
-                            moves,
-                            board,
-                            r,
-                            c,
+                            moves, board,
+                            r, c,
                             r + offset[1],
                             c + offset[2]
                         )
@@ -673,40 +1306,45 @@ local function pseudoMoves(source, white)
                     local queenRight = white and "Q" or "q"
                     local rook = white and "R" or "r"
 
-                    if r == homeRow and c == 5 and not inCheck(board, white) then
+                    if r == homeRow
+                        and c == 5
+                        and not inCheck(board, white) then
+
+                        -- King-side castling.
                         if source.castling[kingRight]
                             and board[homeRow][8] == rook
                             and board[homeRow][6] == ""
                             and board[homeRow][7] == ""
-                            and not squareAttacked(board, homeRow, 6, not white)
-                            and not squareAttacked(board, homeRow, 7, not white) then
+                            and not squareAttacked(
+                                board, homeRow, 6, not white
+                            )
+                            and not squareAttacked(
+                                board, homeRow, 7, not white
+                            ) then
 
                             addMove(
-                                moves,
-                                board,
-                                r,
-                                c,
-                                homeRow,
-                                7,
+                                moves, board,
+                                r, c, homeRow, 7,
                                 {castle = "K"}
                             )
                         end
 
+                        -- Queen-side castling.
                         if source.castling[queenRight]
                             and board[homeRow][1] == rook
                             and board[homeRow][2] == ""
                             and board[homeRow][3] == ""
                             and board[homeRow][4] == ""
-                            and not squareAttacked(board, homeRow, 4, not white)
-                            and not squareAttacked(board, homeRow, 3, not white) then
+                            and not squareAttacked(
+                                board, homeRow, 4, not white
+                            )
+                            and not squareAttacked(
+                                board, homeRow, 3, not white
+                            ) then
 
                             addMove(
-                                moves,
-                                board,
-                                r,
-                                c,
-                                homeRow,
-                                3,
+                                moves, board,
+                                r, c, homeRow, 3,
                                 {castle = "Q"}
                             )
                         end
@@ -733,18 +1371,20 @@ local function legalMoves(source, white)
     return result
 end
 
-local function materialValue(piece)
-    local values = {
-        P = 100,
-        N = 320,
-        B = 330,
-        R = 500,
-        Q = 900,
-        K = 20000
-    }
+--==============================================================
+-- AI ANALYSIS
+--==============================================================
 
-    return values[string.upper(piece)] or 0
-end
+local pieceValues = {
+    P = 100,
+    N = 320,
+    B = 330,
+    R = 500,
+    Q = 900,
+    K = 20000
+}
+
+local nodeCount = 0
 
 local function evaluate(source)
     local score = 0
@@ -756,22 +1396,24 @@ local function evaluate(source)
             if piece ~= "" then
                 local white = isWhite(piece)
                 local kind = string.upper(piece)
-                local value = materialValue(piece)
-                local centerDistance = math.abs(4.5 - r) + math.abs(4.5 - c)
-                local centerBonus = math.floor((7 - centerDistance) * 3)
+                local value = pieceValues[kind] or 0
+
+                local centerDistance =
+                    math.abs(4.5 - r) + math.abs(4.5 - c)
+
+                local centerBonus =
+                    math.floor((7 - centerDistance) * 3)
 
                 if kind == "P" then
                     local advance = white and (7 - r) or (r - 2)
-                    value = value + advance * 8 + centerBonus
-
+                    value += advance * 8 + centerBonus
                 elseif kind == "N" or kind == "B" then
-                    value = value + centerBonus * 2
-
+                    value += centerBonus * 2
                 elseif kind == "Q" then
-                    value = value + centerBonus
+                    value += centerBonus
                 end
 
-                score = score + (white and value or -value)
+                score += white and value or -value
             end
         end
     end
@@ -779,7 +1421,46 @@ local function evaluate(source)
     return score
 end
 
-local function search(source, depth, alpha, beta)
+local function moveOrderScore(source, move)
+    local target = source.board[move.tr][move.tc]
+    local moving = source.board[move.fr][move.fc]
+    local score = 0
+
+    if target ~= "" then
+        score += (pieceValues[string.upper(target)] or 0) * 10
+            - (pieceValues[string.upper(moving)] or 0)
+    end
+
+    if move.enPassant then
+        score += 900
+    end
+
+    if move.promotion then
+        score += 800
+    end
+
+    if move.castle then
+        score += 50
+    end
+
+    return score
+end
+
+local function search(source, depth, alpha, beta, token)
+    nodeCount += 1
+
+    if nodeCount % 250 == 0 then
+        task.wait()
+    end
+
+    if token ~= positionVersion or destroyed then
+        return evaluate(source)
+    end
+
+    if depth <= 0 then
+        return evaluate(source)
+    end
+
     local moves = legalMoves(source, source.turn)
 
     if #moves == 0 then
@@ -790,9 +1471,9 @@ local function search(source, depth, alpha, beta)
         return 0
     end
 
-    if depth <= 0 then
-        return evaluate(source)
-    end
+    table.sort(moves, function(a, b)
+        return moveOrderScore(source, a) > moveOrderScore(source, b)
+    end)
 
     if source.turn then
         local best = -math.huge
@@ -802,18 +1483,14 @@ local function search(source, depth, alpha, beta)
                 applyMove(source, move),
                 depth - 1,
                 alpha,
-                beta
+                beta,
+                token
             )
 
-            if score > best then
-                best = score
-            end
+            best = math.max(best, score)
+            alpha = math.max(alpha, best)
 
-            if best > alpha then
-                alpha = best
-            end
-
-            if beta <= alpha then
+            if beta <= alpha or token ~= positionVersion then
                 break
             end
         end
@@ -827,18 +1504,14 @@ local function search(source, depth, alpha, beta)
                 applyMove(source, move),
                 depth - 1,
                 alpha,
-                beta
+                beta,
+                token
             )
 
-            if score < best then
-                best = score
-            end
+            best = math.min(best, score)
+            beta = math.min(beta, best)
 
-            if best < beta then
-                beta = best
-            end
-
-            if beta <= alpha then
+            if beta <= alpha or token ~= positionVersion then
                 break
             end
         end
@@ -859,20 +1532,18 @@ local function moveDescription(source, move)
 
     if move.castle == "K" then
         text = "Nhập thành cánh vua (O-O)"
-    end
-
-    if move.castle == "Q" then
+    elseif move.castle == "Q" then
         text = "Nhập thành cánh hậu (O-O-O)"
     end
 
     if move.enPassant then
-        text = text .. " (bắt tốt qua đường)"
+        text ..= " (bắt tốt qua đường)"
     elseif target ~= "" then
-        text = text .. " (ăn " .. pieceName(target) .. ")"
+        text ..= " (ăn " .. pieceName(target) .. ")"
     end
 
     if move.promotion then
-        text = text .. " = Hậu"
+        text ..= " = Hậu"
     end
 
     return text
@@ -889,108 +1560,37 @@ local function reasonForMove(source, move)
         return "Nước đi này bắt được quân đối phương."
     end
 
+    if move.promotion then
+        return "Tốt tiến đến cuối bàn và được phong Hậu."
+    end
+
     if move.tr >= 3 and move.tr <= 6
         and move.tc >= 3 and move.tc <= 6 then
+
         return "Nước đi góp phần kiểm soát trung tâm."
     end
 
-    local piece = string.upper(source.board[move.fr][move.fc])
+    local kind = string.upper(source.board[move.fr][move.fc])
 
-    if piece == "N" or piece == "B" then
+    if kind == "N" or kind == "B" then
         return "Nước đi phát triển quân nhẹ."
-    end
-
-    if move.promotion then
-        return "Tốt tiến đến cuối bàn và được phong Hậu."
     end
 
     return "Nước đi cải thiện vị trí quân và thế cờ."
 end
 
-local function analyzePosition()
-    analysisLabel.Text = "Đang phân tích vị trí..."
+--==============================================================
+-- BOARD RENDERING
+--==============================================================
 
-    local moves = legalMoves(state, state.turn)
+local function refreshCoordinates()
+    for i = 1, 8 do
+        local realR = flipped and (9 - i) or i
+        local realC = flipped and (9 - i) or i
 
-    if #moves == 0 then
-        if inCheck(state.board, state.turn) then
-            analysisLabel.Text = "KẾT QUẢ\nChiếu hết! Không còn nước đi hợp lệ."
-        else
-            analysisLabel.Text = "KẾT QUẢ\nHòa cờ (stalemate). Không còn nước đi hợp lệ."
-        end
-
-        return
+        rankLabels[i].Text = tostring(9 - realR)
+        fileLabels[i].Text = string.upper(files[realC])
     end
-
-    local bestMove = nil
-    local bestScore = state.turn and -math.huge or math.huge
-    local alpha = -math.huge
-    local beta = math.huge
-
-    for _, move in ipairs(moves) do
-        local nextState = applyMove(state, move)
-        local score = search(nextState, 1, alpha, beta)
-
-        if (state.turn and score > bestScore)
-            or ((not state.turn) and score < bestScore) then
-
-            bestScore = score
-            bestMove = move
-        end
-
-        if state.turn then
-            if bestScore > alpha then
-                alpha = bestScore
-            end
-        else
-            if bestScore < beta then
-                beta = bestScore
-            end
-        end
-    end
-
-    if not bestMove then
-        analysisLabel.Text = "Không tìm được nước đi trong vị trí này."
-        return
-    end
-
-    local advantage = "Cân bằng"
-
-    if bestScore > 120 then
-        advantage = "Trắng đang nhỉnh hơn"
-    elseif bestScore < -120 then
-        advantage = "Đen đang nhỉnh hơn"
-    end
-
-    local scoreText = string.format("%.2f", bestScore / 100)
-
-    analysisLabel.Text = "GỢI Ý: "
-        .. (state.turn and "Trắng" or "Đen")
-        .. "\n"
-        .. moveDescription(state, bestMove)
-        .. "\n"
-        .. reasonForMove(state, bestMove)
-        .. "\n"
-        .. advantage
-        .. " | Đánh giá: "
-        .. scoreText
-end
-
-local function updateStatus(message)
-    if message then
-        statusLabel.Text = message
-        return
-    end
-
-    local side = state.turn and "Trắng" or "Đen"
-    local checkText = inCheck(state.board, state.turn)
-        and " — ĐANG BỊ CHIẾU"
-        or ""
-
-    statusLabel.Text = "Lượt "
-        .. side
-        .. checkText
-        .. ". Chọn quân rồi chọn ô đích."
 end
 
 local function isLegalDestination(moveList, r, c)
@@ -1011,52 +1611,190 @@ local function refreshBoard()
         local light = ((r + c) % 2 == 0)
 
         local bg = light
-            and Color3.fromRGB(224, 216, 196)
-            or Color3.fromRGB(105, 129, 112)
+            and Color3.fromRGB(239, 216, 187)
+            or Color3.fromRGB(166, 123, 96)
 
-        if selected and selected.r == r and selected.c == c then
+        -- Selected square.
+        if selected
+            and selected.r == r
+            and selected.c == c then
+
             bg = Color3.fromRGB(210, 170, 72)
 
-        elseif selected and isLegalDestination(selectedMoves, r, c) then
+        -- AI source square: dark red.
+        elseif suggestedMove
+            and suggestedMove.fr == r
+            and suggestedMove.fc == c then
+
+            bg = Color3.fromRGB(174, 37, 51)
+
+        -- AI destination square: bright red.
+        elseif suggestedMove
+            and suggestedMove.tr == r
+            and suggestedMove.tc == c then
+
+            bg = Color3.fromRGB(255, 83, 94)
+
+        -- Legal destination squares.
+        elseif selected
+            and isLegalDestination(selectedMoves, r, c) then
+
             bg = light
-                and Color3.fromRGB(180, 205, 145)
-                or Color3.fromRGB(83, 157, 112)
+                and Color3.fromRGB(190, 216, 164)
+                or Color3.fromRGB(100, 151, 111)
         end
 
         square.button.BackgroundColor3 = bg
-        square.button.Text = piece == "" and "" or string.upper(piece)
 
-        if piece == "" then
-            square.button.TextColor3 = Color3.fromRGB(30, 35, 42)
-        elseif isWhite(piece) then
-            square.button.TextColor3 = Color3.fromRGB(255, 255, 245)
-        else
-            square.button.TextColor3 = Color3.fromRGB(34, 39, 47)
+        if square.renderedPiece ~= piece then
+            for _, child in ipairs(square.visual:GetChildren()) do
+                child:Destroy()
+            end
+
+            if piece ~= "" then
+                drawChessPiece(square.visual, piece)
+            end
+
+            square.renderedPiece = piece
         end
-
-        square.button.TextStrokeColor3 = isWhite(piece)
-            and Color3.fromRGB(36, 41, 49)
-            or Color3.fromRGB(245, 245, 232)
-
-        square.button.TextStrokeTransparency = piece == "" and 1 or 0.25
     end
 end
+
+--==============================================================
+-- STATUS AND GAME RESULT
+--==============================================================
+
+local function updateStatus(message)
+    if message then
+        statusLabel.Text = message
+        return
+    end
+
+    local side = state.turn and "Trắng" or "Đen"
+
+    local checkText =
+        inCheck(state.board, state.turn)
+        and " — ĐANG BỊ CHIẾU"
+        or ""
+
+    statusLabel.Text =
+        "Lượt đi: "
+        .. side
+        .. checkText
+        .. "\nChạm quân rồi chọn ô đích."
+end
+
+local function updateGameResult()
+    local moves = legalMoves(state, state.turn)
+
+    if #moves == 0 then
+        gameOver = true
+
+        if inCheck(state.board, state.turn) then
+            statusLabel.Text =
+                "CHIẾU HẾT! "
+                .. (state.turn and "Đen" or "Trắng")
+                .. " thắng."
+        else
+            statusLabel.Text =
+                "HÒA CỜ — không còn nước đi hợp lệ."
+        end
+    else
+        gameOver = false
+        updateStatus()
+    end
+end
+
+--==============================================================
+-- MOVE INPUT
+--==============================================================
 
 local function clearSelection()
     selected = nil
     selectedMoves = {}
 end
 
+local function commitMove(requestedMove)
+    -- Critical turn guard:
+    -- re-check the moving piece immediately before committing.
+    local movingPiece =
+        state.board[requestedMove.fr][requestedMove.fc]
+
+    if movingPiece == "" or isWhite(movingPiece) ~= state.turn then
+        clearSelection()
+        updateStatus("Sai lượt! Chỉ bên đang tới lượt mới được đi.")
+        refreshBoard()
+        return false
+    end
+
+    -- Rebuild legal moves from the CURRENT state.
+    -- This prevents stale selections or invalid moves being committed.
+    local freshMove = nil
+
+    for _, move in ipairs(legalMoves(state, state.turn)) do
+        if move.fr == requestedMove.fr
+            and move.fc == requestedMove.fc
+            and move.tr == requestedMove.tr
+            and move.tc == requestedMove.tc then
+
+            freshMove = move
+            break
+        end
+    end
+
+    if not freshMove then
+        updateStatus("Nước đi không hợp lệ.")
+        return false
+    end
+
+    table.insert(history, cloneState(state))
+
+    state = applyMove(state, freshMove)
+
+    invalidateSuggestion()
+    clearSelection()
+
+    analysisLabel.Text =
+        "AI ANALYSIS\nNhấn GỢI Ý để phân tích vị trí mới."
+
+    updateGameResult()
+    refreshBoard()
+
+    return true
+end
+
 local function trySelectOrMove(r, c)
+    if analyzing then
+        updateStatus("Đang phân tích, đợi một chút nhé.")
+        return
+    end
+
+    if gameOver then
+        updateStatus("Ván cờ đã kết thúc. Nhấn RESET để chơi lại.")
+        return
+    end
+
+    if not inside(r, c) then
+        return
+    end
+
     local piece = state.board[r][c]
 
     if not selected then
+        -- Only the current side can select its own piece.
         if piece == "" or isWhite(piece) ~= state.turn then
-            updateStatus("Hãy chọn quân của bên đang tới lượt.")
+            updateStatus(
+                "Sai lượt! Hiện tại là lượt "
+                .. (state.turn and "Trắng." or "Đen.")
+            )
             return
         end
 
-        selected = {r = r, c = c}
+        selected = {
+            r = r,
+            c = c
+        }
+
         selectedMoves = {}
 
         for _, move in ipairs(legalMoves(state, state.turn)) do
@@ -1089,6 +1827,7 @@ local function trySelectOrMove(r, c)
         return
     end
 
+    -- Selecting another friendly piece is allowed.
     if piece ~= "" and isWhite(piece) == state.turn then
         clearSelection()
         trySelectOrMove(r, c)
@@ -1105,54 +1844,59 @@ local function trySelectOrMove(r, c)
     end
 
     if not chosenMove then
-        updateStatus("Nước đi không hợp lệ. Hãy chọn ô được tô sáng.")
+        updateStatus("Nước đi không hợp lệ. Chọn ô được tô sáng.")
         return
     end
 
-    table.insert(history, cloneState(state))
-    state = applyMove(state, chosenMove)
-
-    clearSelection()
-
-    analysisLabel.Text = "AI ANALYSIS\nNhấn GỢI Ý để phân tích vị trí mới."
-
-    updateStatus()
-    refreshBoard()
+    commitMove(chosenMove)
 end
 
+--==============================================================
+-- CREATE BOARD SQUARES
+--==============================================================
+
 local function createSquares()
+    table.clear(squareButtons)
+
     for visualR = 1, 8 do
         for visualC = 1, 8 do
-            local realR = visualR
-            local realC = visualC
+            local realR = flipped and (9 - visualR) or visualR
+            local realC = flipped and (9 - visualC) or visualC
 
-            if flipped then
-                realR = 9 - visualR
-                realC = 9 - visualC
-            end
-
-            local button = newInstance("TextButton", {
+            local button = make("TextButton", {
                 Name = "Square_" .. visualR .. "_" .. visualC,
                 LayoutOrder = (visualR - 1) * 8 + visualC,
                 BackgroundColor3 = Color3.fromRGB(224, 216, 196),
                 BorderSizePixel = 0,
                 Text = "",
-                TextColor3 = Color3.new(1, 1, 1),
-                TextSize = 22,
-                Font = Enum.Font.GothamBold,
-                TextScaled = false,
+                TextTransparency = 1,
                 AutoButtonColor = false,
+                ZIndex = 1
             }, boardFrame)
+
+            local visual = make("Frame", {
+                Name = "PieceVisual",
+                Size = UDim2.fromScale(1, 1),
+                Position = UDim2.fromScale(0, 0),
+                BackgroundTransparency = 1,
+                BorderSizePixel = 0,
+                ClipsDescendants = true,
+                Active = false,
+                Selectable = false,
+                ZIndex = 2
+            }, button)
 
             local record = {
                 button = button,
+                visual = visual,
+                renderedPiece = nil,
                 r = realR,
                 c = realC
             }
 
             table.insert(squareButtons, record)
 
-            button.MouseButton1Click:Connect(function()
+            button.Activated:Connect(function()
                 trySelectOrMove(record.r, record.c)
             end)
         end
@@ -1165,9 +1909,112 @@ local function rebuildSquareMapping()
     end
 
     table.clear(squareButtons)
+
     createSquares()
+    refreshCoordinates()
     refreshBoard()
 end
+
+--==============================================================
+-- AI SUGGESTION
+--==============================================================
+
+local function analyzePosition()
+    local snapshot = cloneState(state)
+    local thisVersion = positionVersion
+
+    analysisLabel.Text = "Đang phân tích..."
+    suggestedMove = nil
+    refreshBoard()
+
+    local moves = legalMoves(snapshot, snapshot.turn)
+
+    if #moves == 0 then
+        if thisVersion ~= positionVersion or destroyed then
+            return
+        end
+
+        if inCheck(snapshot.board, snapshot.turn) then
+            analysisLabel.Text =
+                "KẾT QUẢ\nChiếu hết! Không còn nước đi hợp lệ."
+        else
+            analysisLabel.Text =
+                "KẾT QUẢ\nHòa cờ. Không còn nước đi hợp lệ."
+        end
+
+        return
+    end
+
+    table.sort(moves, function(a, b)
+        return moveOrderScore(snapshot, a)
+            > moveOrderScore(snapshot, b)
+    end)
+
+    nodeCount = 0
+
+    local bestMove = nil
+    local bestScore = snapshot.turn and -math.huge or math.huge
+
+    for _, move in ipairs(moves) do
+        if thisVersion ~= positionVersion or destroyed then
+            return
+        end
+
+        local nextState = applyMove(snapshot, move)
+
+        local score = search(
+            nextState,
+            2,
+            -math.huge,
+            math.huge,
+            thisVersion
+        )
+
+        if (snapshot.turn and score > bestScore)
+            or ((not snapshot.turn) and score < bestScore) then
+
+            bestScore = score
+            bestMove = move
+        end
+    end
+
+    if thisVersion ~= positionVersion or destroyed then
+        return
+    end
+
+    if not bestMove then
+        analysisLabel.Text = "Không tìm được nước đi hợp lệ."
+        return
+    end
+
+    suggestedMove = bestMove
+
+    local advantage = "Cân bằng"
+
+    if bestScore > 120 then
+        advantage = "Trắng đang nhỉnh hơn"
+    elseif bestScore < -120 then
+        advantage = "Đen đang nhỉnh hơn"
+    end
+
+    analysisLabel.Text =
+        "GỢI Ý: "
+        .. (snapshot.turn and "Trắng" or "Đen")
+        .. "\n"
+        .. moveDescription(snapshot, bestMove)
+        .. "\n"
+        .. reasonForMove(snapshot, bestMove)
+        .. "\n"
+        .. advantage
+        .. " | Đánh giá: "
+        .. string.format("%.2f", bestScore / 100)
+
+    refreshBoard()
+end
+
+--==============================================================
+-- TAB EVENTS
+--==============================================================
 
 local function setTab(tab)
     currentTab = tab
@@ -1176,46 +2023,61 @@ local function setTab(tab)
         playTab.BackgroundColor3 = Color3.fromRGB(57, 111, 161)
         analysisTab.BackgroundColor3 = Color3.fromRGB(43, 48, 59)
 
-        analysisLabel.Text = "PLAY MODE\nNhập nước đi bằng cách chạm quân và ô đích."
+        if not analyzing then
+            analysisLabel.Text =
+                "PLAY MODE\nChạm quân rồi chọn ô đích để đi."
+        end
     else
         playTab.BackgroundColor3 = Color3.fromRGB(43, 48, 59)
         analysisTab.BackgroundColor3 = Color3.fromRGB(57, 111, 161)
 
-        if not string.find(analysisLabel.Text, "GỢI Ý") then
-            analysisLabel.Text = "AI ANALYSIS\nNhấn GỢI Ý để phân tích vị trí hiện tại."
+        if not analyzing and not suggestedMove then
+            analysisLabel.Text =
+                "AI ANALYSIS\nNhấn GỢI Ý để phân tích vị trí hiện tại."
         end
     end
 end
 
-playTab.MouseButton1Click:Connect(function()
+playTab.Activated:Connect(function()
     setTab("PLAY")
 end)
 
-analysisTab.MouseButton1Click:Connect(function()
+analysisTab.Activated:Connect(function()
     setTab("ANALYSIS")
 end)
 
-flipButton.MouseButton1Click:Connect(function()
+--==============================================================
+-- BOARD PERSPECTIVE
+--==============================================================
+
+flipButton.Activated:Connect(function()
+    if analyzing then
+        return
+    end
+
+    -- This changes only the viewing side.
+    -- It NEVER changes whose turn it is.
     flipped = not flipped
+
     clearSelection()
     rebuildSquareMapping()
-    updateStatus("Đã xoay bàn cờ.")
-end)
-
-turnButton.MouseButton1Click:Connect(function()
-    state.turn = not state.turn
-    clearSelection()
 
     updateStatus(
-        "Đã đổi lượt sang "
-        .. (state.turn and "Trắng" or "Đen")
-        .. "."
+        flipped
+        and "Đã đổi góc nhìn sang phía Đen."
+        or "Đã đổi góc nhìn sang phía Trắng."
     )
-
-    refreshBoard()
 end)
 
-undoButton.MouseButton1Click:Connect(function()
+--==============================================================
+-- UNDO
+--==============================================================
+
+undoButton.Activated:Connect(function()
+    if analyzing then
+        return
+    end
+
     local previous = table.remove(history)
 
     if not previous then
@@ -1224,38 +2086,86 @@ undoButton.MouseButton1Click:Connect(function()
     end
 
     state = previous
+
+    invalidateSuggestion()
     clearSelection()
 
-    analysisLabel.Text = "AI ANALYSIS\nNhấn GỢI Ý để phân tích vị trí."
+    analysisLabel.Text =
+        "AI ANALYSIS\nĐã hoàn tác. Nhấn GỢI Ý để phân tích lại."
 
-    updateStatus("Đã hoàn tác một nước.")
+    updateGameResult()
     refreshBoard()
 end)
 
-resetButton.MouseButton1Click:Connect(function()
+--==============================================================
+-- RESET
+--==============================================================
+
+resetButton.Activated:Connect(function()
+    if analyzing then
+        return
+    end
+
     state = newState()
     table.clear(history)
+
+    invalidateSuggestion()
     clearSelection()
 
     flipped = false
+    gameOver = false
+
     rebuildSquareMapping()
 
-    analysisLabel.Text = "AI ANALYSIS\nBàn cờ đã được đặt lại."
+    analysisLabel.Text =
+        "AI ANALYSIS\nBàn cờ đã được đặt lại."
 
-    updateStatus("Đã đặt lại bàn cờ. Lượt Trắng.")
+    updateStatus("Đã đặt lại bàn cờ. Trắng đi trước.")
 end)
 
-analyzeButton.MouseButton1Click:Connect(function()
+--==============================================================
+-- AI BUTTON
+--==============================================================
+
+analyzeButton.Activated:Connect(function()
+    if analyzing then
+        updateStatus("Đang phân tích, đợi kết quả nhé.")
+        return
+    end
+
     setTab("ANALYSIS")
 
-    local ok, err = pcall(analyzePosition)
+    analyzing = true
+    analyzeButton.Text = "ĐANG PHÂN TÍCH..."
 
-    if not ok then
-        analysisLabel.Text = "Có lỗi khi phân tích.\n" .. tostring(err)
-    end
+    task.spawn(function()
+        local ok, err = pcall(analyzePosition)
+
+        if destroyed then
+            return
+        end
+
+        analyzing = false
+        analyzeButton.Text = "💡  GỢI Ý NƯỚC ĐI"
+
+        if not ok then
+            suggestedMove = nil
+            analysisLabel.Text =
+                "Lỗi phân tích:\n" .. tostring(err)
+
+            refreshBoard()
+        end
+    end)
 end)
 
+--==============================================================
+-- START
+--==============================================================
+
 createSquares()
+refreshCoordinates()
 refreshBoard()
-updateStatus()
+updateGameResult()
 setTab("PLAY")
+
+print("[HOANGANH MRCHEES v0.7] Chessboard loaded.")

@@ -1,13 +1,15 @@
 --[[
-HOANGANH MRCHEES | v0.9
+HOANGANH MRCHEES | v1.1 AI REVIEW
 Local chessboard UI for a Roblox client.
-v0.9 changes:
+Preserved v0.9 features:
 - Classic Staunton-inspired vector pieces with clearer silhouettes.
 - Vietnamese UI labels and messages.
 - Dedicated castling menu: kingside, queenside, cancel.
 - Revalidated moves at commit time; strict side-to-move guard.
 - Safer castling, en-passant, promotion, undo and board flipping.
-- Iterative-deepening AI with alpha-beta, transposition table and quiescence search.
+- AI v1.1: corrected quiescence handling when the side to move is in check.
+- AI v1.1: safer PVS/LMR conditions and strict move-order comparators.
+- AI v1.1: retains iterative deepening, transposition table and move ordering.
 Note: This is a local chessboard UI. It does not control or modify a Roblox
 game.
 ]]
@@ -106,7 +108,7 @@ Name = "Logo",
 Size = UDim2.fromOffset(34, 34),
 Position = UDim2.fromOffset(10, 7),
 BackgroundTransparency = 1,
-Text = "Q",
+Text = "â",
 TextColor3 = Color3.fromRGB(255, 194, 72),
 TextSize = 28,
 Font = Enum.Font.SourceSansBold
@@ -116,7 +118,7 @@ Name = "TitleDragArea",
 Size = UDim2.fromOffset(520, 34),
 Position = UDim2.fromOffset(47, 7),
 BackgroundTransparency = 1,
-Text = "HOANGANH MRCHEES | v0.9",
+Text = "HOANGANH MRCHEES | v1.1",
 TextColor3 = Color3.fromRGB(245, 247, 252),
 TextSize = 20,
 Font = Enum.Font.GothamBold,
@@ -138,10 +140,10 @@ Font = Enum.Font.GothamBold
 round(button, 7)
 return button
 end
-local smallerButton = headerButton("Smaller", "-")
+local smallerButton = headerButton("Smaller", "â")
 local largerButton = headerButton("Larger", "+")
 local minimizeButton = headerButton("Minimize", "_ ")
-local closeButton = headerButton("Close", "X", Color3.fromRGB(145, 57, 66))
+local closeButton = headerButton("Close", "Ã", Color3.fromRGB(145, 57, 66))
 local miniLauncher = make("TextButton", {
 Name = "MiniLauncher",
 Size = UDim2.fromOffset(54, 48),
@@ -169,12 +171,12 @@ BorderSizePixel = 0
 }, root)
 round(tabs, 10)
 local playTab = makeTextButton(
-tabs, "PlayMode", "CH\198\160I C\225\187\156",
+tabs, "PlayMode", "â CHÆ I Cá»",
 UDim2.new(0.5, -3, 1, -4), UDim2.fromOffset(2, 2),
 Color3.fromRGB(29, 132, 245), 15, 2
 )
 local analysisTab = makeTextButton(
-tabs, "AnalysisMode", "PH\195\130N T\195\141CH AI",
+tabs, "AnalysisMode", "â¥ PHÃN TÃCH AI",
 UDim2.new(0.5, -3, 1, -4), UDim2.new(0.5, 1, 0, 2),
 Color3.fromRGB(43, 51, 68), 15, 2
 )
@@ -257,20 +259,20 @@ stroke(button, Color3.fromRGB(91, 176, 255), 1)
 end
 return button
 end
-local analyzeButton = makeControl("Analyze", " G\225\187\162I \195\157 N\198\175\225\187\154C \196\144I", 4, 0, 220, 58,
+local analyzeButton = makeControl("Analyze", " Gá»¢I Ã NÆ¯á»C ÄI", 4, 0, 220, 58,
 true)
-local flipButton = makeControl("Flip", "\196\144\225\187\148I G\195\147C NH\195\140N", 4, 68, 220, 44, false)
-local castleButton = makeControl("Castle", "NH\225\186\172P TH\195\128NH", 4, 122, 220, 44,
+local flipButton = makeControl("Flip", "â³ Äá»I GÃC NHÃN", 4, 68, 220, 44, false)
+local castleButton = makeControl("Castle", "â NHáº¬P THÃNH", 4, 122, 220, 44,
 false)
-local undoButton = makeControl("Undo", "HO\195\128N T\195\129C", 4, 180, 106, 38, false)
-local resetButton = makeControl("Reset", "\196\144\225\186\182T L\225\186\160I", 118, 180, 106, 38, false)
+local undoButton = makeControl("Undo", "â¶ HOÃN TÃC", 4, 180, 106, 38, false)
+local resetButton = makeControl("Reset", "â³ Äáº¶T Láº I", 118, 180, 106, 38, false)
 local statusLabel = make("TextLabel", {
 Name = "Status",
 Size = UDim2.fromOffset(228, 52),
 Position = UDim2.fromOffset(10, 244),
 BackgroundColor3 = Color3.fromRGB(34, 43, 60),
 BorderSizePixel = 0,
-Text = "L\198\176\225\187\163t \196\145i: Tr\225\186\175ng",
+Text = "LÆ°á»£t Äi: Tráº¯ng",
 TextColor3 = Color3.fromRGB(232, 237, 246),
 TextSize = 13,
 Font = Enum.Font.GothamMedium,
@@ -285,7 +287,7 @@ Size = UDim2.fromOffset(228, 156),
 Position = UDim2.fromOffset(10, 306),
 BackgroundColor3 = Color3.fromRGB(29, 36, 51),
 BorderSizePixel = 0,
-Text = "PH\195\130N T\195\141CH AI\nNh\225\186\165n G\225\187\162I \195\157 \196\145\225\187\131 t\195\172m n\198\176\225\187\155c \196\145i.",
+Text = "PHÃN TÃCH AI\nNháº¥n Gá»¢I Ã Äá» tÃ¬m nÆ°á»c Äi.",
 TextColor3 = Color3.fromRGB(205, 216, 232),
 TextSize = 12,
 Font = Enum.Font.Gotham,
@@ -320,24 +322,24 @@ Name = "CastlingTitle",
 Size = UDim2.new(1, -20, 0, 36),
 Position = UDim2.fromOffset(10, 8),
 BackgroundTransparency = 1,
-Text = "CH\225\187\140N KI\225\187\130U NH\225\186\172P TH\195\128NH",
+Text = "CHá»N KIá»U NHáº¬P THÃNH",
 TextColor3 = Color3.fromRGB(245, 247, 252),
 TextSize = 15,
 Font = Enum.Font.GothamBold,
 ZIndex = 32
 }, castleDialog)
 local castleShortButton = makeTextButton(
-castleDialog, "CastleShort", "NH\225\186\172P TH\195\128NH G\225\186\166N (O-O)",
+castleDialog, "CastleShort", "NHáº¬P THÃNH Gáº¦N (O-O)",
 UDim2.new(1, -24, 0, 38), UDim2.fromOffset(12, 50),
 Color3.fromRGB(38, 111, 82), 13, 32
 )
 local castleLongButton = makeTextButton(
-castleDialog, "CastleLong", "NH\225\186\172P TH\195\128NH XA (O-O-O)",
+castleDialog, "CastleLong", "NHáº¬P THÃNH XA (O-O-O)",
 UDim2.new(1, -24, 0, 38), UDim2.fromOffset(12, 96),
 Color3.fromRGB(38, 92, 139), 13, 32
 )
 local castleCancelButton = makeTextButton(
-castleDialog, "CastleCancel", "H\225\187\166Y",
+castleDialog, "CastleCancel", "Há»¦Y",
 UDim2.new(1, -24, 0, 30), UDim2.fromOffset(12, 144),
 Color3.fromRGB(75, 81, 94), 12, 32
 )
@@ -616,10 +618,10 @@ local function sameSide(a, b)
 return a ~= "" and b ~= "" and isWhite(a) == isWhite(b)
 end
 local function pieceName(piece)
-local names = {P = "T\225\187\145t", N = "M\195\163", B = "T\198\176\225\187\163ng", R = "Xe", Q = "H\225\186\173u", K =
+local names = {P = "Tá»t", N = "MÃ£", B = "TÆ°á»£ng", R = "Xe", Q = "Háº­u", K =
 "Vua"}
-if not piece or piece == "" then return "Qu\195\162n" end
-return names[string.upper(piece)] or "Qu\195\162n"
+if not piece or piece == "" then return "QuÃ¢n" end
+return names[string.upper(piece)] or "QuÃ¢n"
 end
 local function squareName(r, c)
 return files[c] .. tostring(9 - r)
@@ -1023,9 +1025,9 @@ end
 --==============================================================
 local pieceValues = {P = 100, N = 320, B = 335, R = 500, Q = 900, K = 20000}
 local nodeCount = 0
-local MAX_SEARCH_NODES = 14000
-local MAX_SEARCH_DEPTH = 5
-local QUIESCENCE_DEPTH = 4
+local MAX_SEARCH_NODES = 24000
+local MAX_SEARCH_DEPTH = 7
+local QUIESCENCE_DEPTH = 5
 local MATE_SCORE = 100000
 local MATE_THRESHOLD = 99000
 
@@ -1195,6 +1197,8 @@ local function sameMove(a, b)
         and a.fr == b.fr and a.fc == b.fc
         and a.tr == b.tr and a.tc == b.tc
         and a.castle == b.castle
+        and a.enPassant == b.enPassant
+        and a.promotion == b.promotion
 end
 
 local function isCaptureMove(source, move)
@@ -1282,6 +1286,11 @@ end
 
 local function quiescence(source, alpha, beta, ply, qDepth, token)
     if searchAborted then return evaluateForSide(source) end
+    if token ~= positionVersion or destroyed then
+        searchAborted = true
+        return evaluateForSide(source)
+    end
+
     nodeCount += 1
     if nodeCount >= MAX_SEARCH_NODES then
         searchAborted = true
@@ -1296,19 +1305,51 @@ local function quiescence(source, alpha, beta, ply, qDepth, token)
     end
 
     local checked = inCheck(source.board, source.turn)
-    local standPat = evaluateForSide(source)
     local moves = legalMoves(source, source.turn)
     if #moves == 0 then
         return checked and (-MATE_SCORE + ply) or 0
     end
 
+    local standPat = evaluateForSide(source)
     if not checked then
         if standPat >= beta then return standPat end
         if standPat > alpha then alpha = standPat end
     end
+
     if qDepth <= 0 then
-        -- Do not follow an endless checking sequence beyond the safety limit.
-        return checked and (standPat - 180) or standPat
+        if not checked then
+            return standPat
+        end
+
+        -- A checked side cannot stand pat. At the quiescence horizon, examine
+        -- every legal evasion one ply and score the resulting positions.
+        -- This prevents the old code from treating an unevaded check as a
+        -- static position while still keeping the search bounded.
+        local bestEvasion = -math.huge
+        for _, evasion in ipairs(moves) do
+            if searchAborted or token ~= positionVersion or destroyed then
+                searchAborted = true
+                return bestEvasion == -math.huge and standPat or bestEvasion
+            end
+
+            local child = applyMove(source, evasion)
+            local replies = legalMoves(child, child.turn)
+            local score
+            if #replies == 0 then
+                if inCheck(child.board, child.turn) then
+                    score = MATE_SCORE - (ply + 1)
+                else
+                    score = 0
+                end
+            else
+                score = -evaluateForSide(child)
+            end
+
+            if score > bestEvasion then
+                bestEvasion = score
+            end
+        end
+        return bestEvasion
     end
 
     local tactical = {}
@@ -1385,9 +1426,46 @@ local function search(source, depth, alpha, beta, ply, token)
 
     local bestScore = -math.huge
     local bestMove = nil
-    for _, move in ipairs(moves) do
+    local checked = inCheck(source.board, source.turn)
+    for moveIndex, move in ipairs(moves) do
         local child = applyMove(source, move)
-        local score = -search(child, depth - 1, -beta, -alpha, ply + 1, token)
+        local score
+        local movingPiece = source.board[move.fr][move.fc]
+        local movingKind = string.upper(movingPiece)
+        local quiet = not isCaptureMove(source, move) and not move.promotion
+            and not move.castle
+
+        -- Principal Variation Search tests later moves with a null window.
+        -- Reduce only late, ordinary piece moves: never reduce a checking move,
+        -- a pawn move, a killer move, a castle, or a node that is itself in check.
+        if moveIndex == 1 then
+            score = -search(child, depth - 1, -beta, -alpha, ply + 1, token)
+        else
+            local reduction = 0
+            local killers = killerMoves[ply]
+            local isKiller = killers and (sameMove(move, killers[1]) or sameMove(move, killers[2]))
+            local canConsiderReduction = depth >= 3 and moveIndex >= 4
+                and quiet and not checked and movingKind ~= "P" and not isKiller
+
+            if canConsiderReduction and inCheck(child.board, child.turn) then
+                canConsiderReduction = false
+            end
+
+            if canConsiderReduction then
+                reduction = 1
+                if depth >= 6 and moveIndex >= 10 then
+                    reduction = 2
+                end
+            end
+
+            score = -search(child, depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, token)
+            if not searchAborted and score > alpha and reduction > 0 then
+                score = -search(child, depth - 1, -alpha - 1, -alpha, ply + 1, token)
+            end
+            if not searchAborted and score > alpha and score < beta then
+                score = -search(child, depth - 1, -beta, -alpha, ply + 1, token)
+            end
+        end
         if searchAborted then return bestScore == -math.huge and evaluateForSide(source) or bestScore end
 
         if score > bestScore then
@@ -1421,35 +1499,35 @@ local function moveDescription(source, move)
 local piece = source.board[move.fr][move.fc]
 local target = source.board[move.tr][move.tc]
 local text = pieceName(piece) .. " " .. squareName(move.fr, move.fc)
-.. " -> " .. squareName(move.tr, move.tc)
+.. " â " .. squareName(move.tr, move.tc)
 if move.castle == "K" then
-text = "Nh\225\186\173p th\195\160nh g\225\186\167n (O-O)"
+text = "Nháº­p thÃ nh gáº§n (O-O)"
 elseif move.castle == "Q" then
-text = "Nh\225\186\173p th\195\160nh xa (O-O-O)"
+text = "Nháº­p thÃ nh xa (O-O-O)"
 end
 if move.enPassant then
-text ..= " (b\225\186\175t t\225\187\145t qua \196\145\198\176\225\187\157ng)"
+text ..= " (báº¯t tá»t qua ÄÆ°á»ng)"
 elseif target ~= "" then
-text ..= " (\196\131n " .. pieceName(target) .. ")"
+text ..= " (Än " .. pieceName(target) .. ")"
 end
 if move.promotion then
-text ..= " = H\225\186\173u"
+text ..= " = Háº­u"
 end
 return text
 end
 local function reasonForMove(source, move)
 local target = source.board[move.tr][move.tc]
-if move.castle then return "\196\144\198\176a vua v\195\160o v\225\187\139 tr\195\173 an to\195\160n h\198\161n." end
-if move.enPassant or target ~= "" then return "N\198\176\225\187\155c \196\145i n\195\160y b\225\186\175t \196\145\198\176\225\187\163c qu\195\162n \196\145\225\187\145i ph\198\176\198\161ng." end
-if move.promotion then return "T\225\187\145t ti\225\186\191n \196\145\225\186\191n cu\225\187\145i b\195\160n v\195\160 \196\145\198\176\225\187\163c phong H\225\186\173u." end
+if move.castle then return "ÄÆ°a vua vÃ o vá» trÃ­ an toÃ n hÆ¡n." end
+if move.enPassant or target ~= "" then return "NÆ°á»c Äi nÃ y báº¯t ÄÆ°á»£c quÃ¢n Äá»i phÆ°Æ¡ng." end
+if move.promotion then return "Tá»t tiáº¿n Äáº¿n cuá»i bÃ n vÃ  ÄÆ°á»£c phong Háº­u." end
 if move.tr >= 3 and move.tr <= 6 and move.tc >= 3 and move.tc <= 6 then
-return "N\198\176\225\187\155c \196\145i g\195\179p ph\225\186\167n ki\225\187\131m so\195\161t trung t\195\162m."
+return "NÆ°á»c Äi gÃ³p pháº§n kiá»m soÃ¡t trung tÃ¢m."
 end
 local kind = string.upper(source.board[move.fr][move.fc])
 if kind == "N" or kind == "B" then
-return "N\198\176\225\187\155c \196\145i ph\195\161t tri\225\187\131n qu\195\162n nh\225\186\185."
+return "NÆ°á»c Äi phÃ¡t triá»n quÃ¢n nháº¹."
 end
-return "N\198\176\225\187\155c \196\145i c\225\186\163i thi\225\187\135n v\225\187\139 tr\195\173 qu\195\162n v\195\160 th\225\186\191 c\225\187\157."
+return "NÆ°á»c Äi cáº£i thiá»n vá» trÃ­ quÃ¢n vÃ  tháº¿ cá»."
 end
 --==============================================================
 -- BOARD RENDERING
@@ -1507,20 +1585,20 @@ if message then
 statusLabel.Text = message
 return
 end
-local side = state.turn and "Tr\225\186\175ng" or "\196\144en"
-local checkText = inCheck(state.board, state.turn) and " - \196\144ANG B\225\187\138 CHI\225\186\190U" or
+local side = state.turn and "Tráº¯ng" or "Äen"
+local checkText = inCheck(state.board, state.turn) and " â ÄANG Bá» CHIáº¾U" or
 ""
-statusLabel.Text = "L\198\176\225\187\163t \196\145i: " .. side .. checkText .. "\nCh\225\186\161m qu\195\162n r\225\187\147i ch\225\187\141n \195\180 \196\145\195\173ch."
+statusLabel.Text = "LÆ°á»£t Äi: " .. side .. checkText .. "\nCháº¡m quÃ¢n rá»i chá»n Ã´ ÄÃ­ch."
 end
 local function updateGameResult()
 local moves = legalMoves(state, state.turn)
 if #moves == 0 then
 gameOver = true
 if inCheck(state.board, state.turn) then
-statusLabel.Text = "CHI\225\186\190U H\225\186\190T! " .. (state.turn and "\196\144en" or "Tr\225\186\175ng")
-.. " th\225\186\175ng."
+statusLabel.Text = "CHIáº¾U Háº¾T! " .. (state.turn and "Äen" or "Tráº¯ng")
+.. " tháº¯ng."
 else
-statusLabel.Text = "H\195\146A C\225\187\156 \226\128\148 kh\195\180ng c\195\178n n\198\176\225\187\155c \196\145i h\225\187\163p l\225\187\135."
+statusLabel.Text = "HÃA Cá» â khÃ´ng cÃ²n nÆ°á»c Äi há»£p lá»."
 end
 else
 gameOver = false
@@ -1539,7 +1617,7 @@ local function commitMove(requestedMove)
 local movingPiece = state.board[requestedMove.fr][requestedMove.fc]
 if movingPiece == "" or isWhite(movingPiece) ~= state.turn then
 clearSelection()
-updateStatus("Sai l\198\176\225\187\163t! Ch\225\187\137 b\195\170n \196\145ang t\225\187\155i l\198\176\225\187\163t m\225\187\155i \196\145\198\176\225\187\163c \196\145i.")
+updateStatus("Sai lÆ°á»£t! Chá» bÃªn Äang tá»i lÆ°á»£t má»i ÄÆ°á»£c Äi.")
 refreshBoard()
 return false
 end
@@ -1552,33 +1630,33 @@ break
 end
 end
 if not freshMove then
-updateStatus("N\198\176\225\187\155c \196\145i kh\195\180ng h\225\187\163p l\225\187\135.")
+updateStatus("NÆ°á»c Äi khÃ´ng há»£p lá».")
 return false
 end
 table.insert(history, cloneState(state))
 state = applyMove(state, freshMove)
 invalidateSuggestion()
 clearSelection()
-analysisLabel.Text = "PH\195\130N T\195\141CH AI\nNh\225\186\165n G\225\187\162I \195\157 \196\145\225\187\131 ph\195\162n t\195\173ch v\225\187\139 tr\195\173 m\225\187\155i."
+analysisLabel.Text = "PHÃN TÃCH AI\nNháº¥n Gá»¢I Ã Äá» phÃ¢n tÃ­ch vá» trÃ­ má»i."
 updateGameResult()
 refreshBoard()
 return true
 end
 local function trySelectOrMove(r, c)
 if analyzing then
-updateStatus("\196\144ang ph\195\162n t\195\173ch, vui l\195\178ng \196\145\225\187\163i m\225\187\153t ch\195\186t.")
+updateStatus("Äang phÃ¢n tÃ­ch, vui lÃ²ng Äá»£i má»t chÃºt.")
 return
 end
 if gameOver then
-updateStatus("V\195\161n c\225\187\157 \196\145\195\163 k\225\186\191t th\195\186c. Nh\225\186\165n \196\144\225\186\182T L\225\186\160I \196\145\225\187\131 ch\198\161i l\225\186\161i.")
+updateStatus("VÃ¡n cá» ÄÃ£ káº¿t thÃºc. Nháº¥n Äáº¶T Láº I Äá» chÆ¡i láº¡i.")
 return
 end
 if not inside(r, c) then return end
 local piece = state.board[r][c]
 if not selected then
 if piece == "" or isWhite(piece) ~= state.turn then
-updateStatus("Sai l\198\176\225\187\163t! Hi\225\187\135n t\225\186\161i l\195\160 l\198\176\225\187\163t " .. (state.turn and
-"Tr\225\186\175ng." or "\196\144en."))
+updateStatus("Sai lÆ°á»£t! Hiá»n táº¡i lÃ  lÆ°á»£t " .. (state.turn and
+"Tráº¯ng." or "Äen."))
 return
 end
 selected = {r = r, c = c}
@@ -1590,10 +1668,10 @@ end
 end
 if #selectedMoves == 0 then
 clearSelection()
-updateStatus("Qu\195\162n n\195\160y hi\225\187\135n kh\195\180ng c\195\179 n\198\176\225\187\155c \196\145i h\225\187\163p l\225\187\135.")
+updateStatus("QuÃ¢n nÃ y hiá»n khÃ´ng cÃ³ nÆ°á»c Äi há»£p lá».")
 else
-updateStatus("\196\144\195\163 ch\225\187\141n " .. pieceName(piece) .. " \225\187\159 " .. squareName(r,
-c) .. ". Ch\225\187\141n \195\180 \196\145\195\173ch.")
+updateStatus("ÄÃ£ chá»n " .. pieceName(piece) .. " á» " .. squareName(r,
+c) .. ". Chá»n Ã´ ÄÃ­ch.")
 end
 refreshBoard()
 return
@@ -1617,7 +1695,7 @@ break
 end
 end
 if not chosenMove then
-updateStatus("N\198\176\225\187\155c \196\145i kh\195\180ng h\225\187\163p l\225\187\135. Ch\225\187\141n \195\180 \196\145\198\176\225\187\163c t\195\180 s\195\161ng.")
+updateStatus("NÆ°á»c Äi khÃ´ng há»£p lá». Chá»n Ã´ ÄÆ°á»£c tÃ´ sÃ¡ng.")
 return
 end
 commitMove(chosenMove)
@@ -1627,11 +1705,11 @@ castleOverlay.Visible = false
 end
 local function openCastleMenu()
 if analyzing then
-updateStatus("\196\144ang ph\195\162n t\195\173ch, vui l\195\178ng \196\145\225\187\163i k\225\186\191t qu\225\186\163.")
+updateStatus("Äang phÃ¢n tÃ­ch, vui lÃ²ng Äá»£i káº¿t quáº£.")
 return
 end
 if gameOver then
-updateStatus("V\195\161n c\225\187\157 \196\145\195\163 k\225\186\191t th\195\186c. H\195\163y \196\145\225\186\183t l\225\186\161i b\195\160n c\225\187\157.")
+updateStatus("VÃ¡n cá» ÄÃ£ káº¿t thÃºc. HÃ£y Äáº·t láº¡i bÃ n cá».")
 return
 end
 clearSelection()
@@ -1651,8 +1729,8 @@ end
 end
 if not chosen then
 updateStatus(castleSide == "K"
-and "Kh\195\180ng th\225\187\131 nh\225\186\173p th\195\160nh g\225\186\167n: ch\198\176a \196\145\225\187\167 \196\145i\225\187\129u ki\225\187\135n h\225\187\163p l\225\187\135."
-or "Kh\195\180ng th\225\187\131 nh\225\186\173p th\195\160nh xa: ch\198\176a \196\145\225\187\167 \196\145i\225\187\129u ki\225\187\135n h\225\187\163p l\225\187\135.")
+and "KhÃ´ng thá» nháº­p thÃ nh gáº§n: chÆ°a Äá»§ Äiá»u kiá»n há»£p lá»."
+or "KhÃ´ng thá» nháº­p thÃ nh xa: chÆ°a Äá»§ Äiá»u kiá»n há»£p lá».")
 return
 end
 commitMove(chosen)
@@ -1720,7 +1798,7 @@ end
 local function analyzePosition()
     local snapshot = cloneState(state)
     local thisVersion = positionVersion
-    analysisLabel.Text = "\196\144ang ph\195\162n t\195\173ch..."
+    analysisLabel.Text = "Äang phÃ¢n tÃ­ch..."
     suggestedMove = nil
     refreshBoard()
 
@@ -1728,9 +1806,9 @@ local function analyzePosition()
     if #moves == 0 then
         if thisVersion ~= positionVersion or destroyed then return end
         if inCheck(snapshot.board, snapshot.turn) then
-            analysisLabel.Text = "K\225\186\190T QU\225\186\162\nChi\225\186\191u h\225\186\191t! Kh\195\180ng c\195\178n n\198\176\225\187\155c \196\145i h\225\187\163p l\225\187\135."
+            analysisLabel.Text = "Káº¾T QUáº¢\nChiáº¿u háº¿t! KhÃ´ng cÃ²n nÆ°á»c Äi há»£p lá»."
         else
-            analysisLabel.Text = "K\225\186\190T QU\225\186\162\nH\195\178a c\225\187\157. Kh\195\180ng c\195\178n n\198\176\225\187\155c \196\145i h\225\187\163p l\225\187\135."
+            analysisLabel.Text = "Káº¾T QUáº¢\nHÃ²a cá». KhÃ´ng cÃ²n nÆ°á»c Äi há»£p lá»."
         end
         return
     end
@@ -1747,7 +1825,14 @@ local function analyzePosition()
 
     -- Always retain a legal fallback, even if a mobile device reaches the node cap.
     local bestMove = moves[1]
-    local bestScore = -evaluateForSide(applyMove(snapshot, bestMove))
+    local fallbackState = applyMove(snapshot, bestMove)
+    local fallbackReplies = legalMoves(fallbackState, fallbackState.turn)
+    local bestScore
+    if #fallbackReplies == 0 then
+        bestScore = inCheck(fallbackState.board, fallbackState.turn) and (MATE_SCORE - 1) or 0
+    else
+        bestScore = -evaluateForSide(fallbackState)
+    end
     local completedDepth = 0
 
     for depth = 1, MAX_SEARCH_DEPTH do
@@ -1755,9 +1840,21 @@ local function analyzePosition()
         searchAborted = false
 
         table.sort(moves, function(a, b)
-            if sameMove(a, bestMove) then return true end
-            if sameMove(b, bestMove) then return false end
-            return moveOrderScore(snapshot, a, nil, 0) > moveOrderScore(snapshot, b, nil, 0)
+            local aIsBest = sameMove(a, bestMove)
+            local bIsBest = sameMove(b, bestMove)
+            if aIsBest ~= bIsBest then
+                return aIsBest
+            end
+
+            local scoreA = moveOrderScore(snapshot, a, nil, 0)
+            local scoreB = moveOrderScore(snapshot, b, nil, 0)
+            if scoreA == scoreB then
+                if a.fr ~= b.fr then return a.fr < b.fr end
+                if a.fc ~= b.fc then return a.fc < b.fc end
+                if a.tr ~= b.tr then return a.tr < b.tr end
+                return a.tc < b.tc
+            end
+            return scoreA > scoreB
         end)
 
         local iterationBestMove = nil
@@ -1772,7 +1869,16 @@ local function analyzePosition()
             end
             nodeCount += 1
             local child = applyMove(snapshot, move)
-            local score = -search(child, depth - 1, -beta, -alpha, 1, thisVersion)
+            local score
+            if iterationBestMove == nil then
+                score = -search(child, depth - 1, -beta, -alpha, 1, thisVersion)
+            else
+                -- Root Principal Variation Search.
+                score = -search(child, depth - 1, -alpha - 1, -alpha, 1, thisVersion)
+                if not searchAborted and score > alpha and score < beta then
+                    score = -search(child, depth - 1, -beta, -alpha, 1, thisVersion)
+                end
+            end
             if searchAborted then break end
 
             if score > iterationBestScore then
@@ -1794,30 +1900,30 @@ local function analyzePosition()
 
     if thisVersion ~= positionVersion or destroyed then return end
     if not bestMove then
-        analysisLabel.Text = "Kh\195\180ng t\195\172m \196\145\198\176\225\187\163c n\198\176\225\187\155c \196\145i h\225\187\163p l\225\187\135."
+        analysisLabel.Text = "KhÃ´ng tÃ¬m ÄÆ°á»£c nÆ°á»c Äi há»£p lá»."
         return
     end
 
     suggestedMove = bestMove
     local whiteScore = snapshot.turn and bestScore or -bestScore
-    local advantage = "Th\225\186\191 c\225\187\157 c\195\162n b\225\186\177ng"
+    local advantage = "Tháº¿ cá» cÃ¢n báº±ng"
     if whiteScore > 120 then
-        advantage = "Tr\225\186\175ng \196\145ang nh\225\187\137nh h\198\161n"
+        advantage = "Tráº¯ng Äang nhá»nh hÆ¡n"
     elseif whiteScore < -120 then
-        advantage = "\196\144en \196\145ang nh\225\187\137nh h\198\161n"
+        advantage = "Äen Äang nhá»nh hÆ¡n"
     end
 
     local depthText = completedDepth > 0 and tostring(completedDepth) or "nhanh"
-    local evaluationText = advantage .. " | \196\144\195\161nh gi\195\161: " .. string.format("%.2f", whiteScore / 100)
-    analysisLabel.Text = "G\225\187\162I \195\157: " .. (snapshot.turn and "Tr\225\186\175ng" or "\196\144en")
+    local evaluationText = advantage .. " | ÄÃ¡nh giÃ¡: " .. string.format("%.2f", whiteScore / 100)
+    analysisLabel.Text = "Gá»¢I Ã: " .. (snapshot.turn and "Tráº¯ng" or "Äen")
         .. "\n" .. moveDescription(snapshot, bestMove)
     if isPortrait then
         -- The compact phone layout keeps the result within its shorter panel.
-        analysisLabel.Text ..= "\n" .. evaluationText .. " | S\195\162u: " .. depthText
+        analysisLabel.Text ..= "\n" .. evaluationText .. " | SÃ¢u: " .. depthText
     else
         analysisLabel.Text ..= "\n" .. reasonForMove(snapshot, bestMove)
             .. "\n" .. evaluationText
-            .. "\n\196\144\225\187\153 s\195\162u: " .. depthText .. " | N\195\186t: " .. tostring(nodeCount)
+            .. "\nÄá» sÃ¢u: " .. depthText .. " | NÃºt: " .. tostring(nodeCount)
     end
     refreshBoard()
 end
@@ -1830,13 +1936,13 @@ if tab == "PLAY" then
 playTab.BackgroundColor3 = Color3.fromRGB(57, 111, 161)
 analysisTab.BackgroundColor3 = Color3.fromRGB(43, 48, 59)
 if not analyzing then
-analysisLabel.Text = "CH\225\186\190 \196\144\225\187\152 CH\198\160I\nCh\225\186\161m qu\195\162n r\225\187\147i ch\225\187\141n \195\180 \196\145\195\173ch \196\145\225\187\131 \196\145i."
+analysisLabel.Text = "CHáº¾ Äá» CHÆ I\nCháº¡m quÃ¢n rá»i chá»n Ã´ ÄÃ­ch Äá» Äi."
 end
 else
 playTab.BackgroundColor3 = Color3.fromRGB(43, 48, 59)
 analysisTab.BackgroundColor3 = Color3.fromRGB(57, 111, 161)
 if not analyzing and not suggestedMove then
-analysisLabel.Text = "PH\195\130N T\195\141CH AI\nNh\225\186\165n G\225\187\162I \195\157 \196\145\225\187\131 ph\195\162n t\195\173ch v\225\187\139 tr\195\173 hi\225\187\135n t\225\186\161i."
+analysisLabel.Text = "PHÃN TÃCH AI\nNháº¥n Gá»¢I Ã Äá» phÃ¢n tÃ­ch vá» trÃ­ hiá»n táº¡i."
 end
 end
 end
@@ -1850,7 +1956,7 @@ if analyzing then return end
 flipped = not flipped
 clearSelection()
 rebuildSquareMapping()
-updateStatus(flipped and "\196\144\195\163 \196\145\225\187\149i g\195\179c nh\195\172n sang ph\195\173a \196\144en." or "\196\144\195\163 \196\145\225\187\149i g\195\179c nh\195\172n sang ph\195\173a Tr\225\186\175ng.")
+updateStatus(flipped and "ÄÃ£ Äá»i gÃ³c nhÃ¬n sang phÃ­a Äen." or "ÄÃ£ Äá»i gÃ³c nhÃ¬n sang phÃ­a Tráº¯ng.")
 end)
 --==============================================================
 -- UNDO
@@ -1860,13 +1966,13 @@ if analyzing then return end
 closeCastleMenu()
 local previous = table.remove(history)
 if not previous then
-updateStatus("Ch\198\176a c\195\179 n\198\176\225\187\155c \196\145i \196\145\225\187\131 ho\195\160n t\195\161c.")
+updateStatus("ChÆ°a cÃ³ nÆ°á»c Äi Äá» hoÃ n tÃ¡c.")
 return
 end
 state = previous
 invalidateSuggestion()
 clearSelection()
-analysisLabel.Text = "PH\195\130N T\195\141CH AI\n\196\144\195\163 ho\195\160n t\195\161c. Nh\225\186\165n G\225\187\162I \195\157 \196\145\225\187\131 ph\195\162n t\195\173ch l\225\186\161i."
+analysisLabel.Text = "PHÃN TÃCH AI\nÄÃ£ hoÃ n tÃ¡c. Nháº¥n Gá»¢I Ã Äá» phÃ¢n tÃ­ch láº¡i."
 updateGameResult()
 refreshBoard()
 end)
@@ -1883,29 +1989,29 @@ clearSelection()
 flipped = false
 gameOver = false
 rebuildSquareMapping()
-analysisLabel.Text = "PH\195\130N T\195\141CH AI\nB\195\160n c\225\187\157 \196\145\195\163 \196\145\198\176\225\187\163c \196\145\225\186\183t l\225\186\161i."
-updateStatus("\196\144\195\163 \196\145\225\186\183t l\225\186\161i b\195\160n c\225\187\157. Tr\225\186\175ng \196\145i tr\198\176\225\187\155c.")
+analysisLabel.Text = "PHÃN TÃCH AI\nBÃ n cá» ÄÃ£ ÄÆ°á»£c Äáº·t láº¡i."
+updateStatus("ÄÃ£ Äáº·t láº¡i bÃ n cá». Tráº¯ng Äi trÆ°á»c.")
 end)
 --==============================================================
 -- AI BUTTON
 --==============================================================
 analyzeButton.Activated:Connect(function()
 if analyzing then
-updateStatus("\196\144ang ph\195\162n t\195\173ch, vui l\195\178ng \196\145\225\187\163i k\225\186\191t qu\225\186\163.")
+updateStatus("Äang phÃ¢n tÃ­ch, vui lÃ²ng Äá»£i káº¿t quáº£.")
 return
 end
 closeCastleMenu()
 setTab("ANALYSIS")
 analyzing = true
-analyzeButton.Text = "\196\144ANG PH\195\130N T\195\141CH..."
+analyzeButton.Text = "ÄANG PHÃN TÃCH..."
 task.spawn(function()
 local ok, err = pcall(analyzePosition)
 if destroyed then return end
 analyzing = false
-analyzeButton.Text = " G\225\187\162I \195\157 N\198\175\225\187\154C \196\144I"
+analyzeButton.Text = " Gá»¢I Ã NÆ¯á»C ÄI"
 if not ok then
 suggestedMove = nil
-analysisLabel.Text = "L\225\187\151i ph\195\162n t\195\173ch:\n" .. tostring(err)
+analysisLabel.Text = "Lá»i phÃ¢n tÃ­ch:\n" .. tostring(err)
 refreshBoard()
 end
 end)
@@ -1918,4 +2024,4 @@ refreshCoordinates()
 refreshBoard()
 updateGameResult()
 setTab("PLAY")
-print("[HOANGANH MRCHEES v0.9] Chessboard loaded.")
+print("[HOANGANH MRCHEES v1.1] Chessboard loaded.")
